@@ -250,3 +250,9 @@ select { appearance: auto; }
 .lin-comp b { font-weight: 600; }
 .lin-comp > span:last-child { font-weight: 700; white-space: nowrap; }
 .lin-comp .selo { vertical-align: 1px; }
+
+/* revisão: item que ainda precisa de escolha */
+.rev-item.pendente { border: 2px solid var(--alta); border-radius: 12px; padding: 12px; margin: 6px 0; }
+.rev-item.pendente select { border-color: var(--alta); border-width: 2px; }
+.rev-item.pendente .lin1 b::after { content: ' · escolha a categoria'; color: var(--alta); font-weight: 700; font-size: 12px; }
+.botao.pend { background: var(--alta); color: #FFFFFF; }

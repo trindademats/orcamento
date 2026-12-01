@@ -527,10 +527,12 @@ function lerRevisar() {
 
 // ------------------------------------------------------------------ revisão
 
+function xpPendente(i) { return i.decisao === 'lancar' && !i.categoria; }
+function thPendente(i) { return i.decisao === 'lancar' && (!i.pessoa || (i.pessoa === 'Família' && !i.categoria)); }
 function pendenciasRev() {
   var r = S.rev, n = 0;
-  if (r.xp) r.xp.itens.forEach(function (i) { if (i.decisao === 'lancar' && !i.conhecido && !i.categoria) n++; });
-  if (r.thuany) r.thuany.itens.forEach(function (i) { if (i.decisao === 'lancar' && (!i.pessoa || (i.pessoa === 'Família' && !i.categoria))) n++; });
+  if (r.xp) r.xp.itens.forEach(function (i) { if (xpPendente(i)) n++; });
+  if (r.thuany) r.thuany.itens.forEach(function (i) { if (thPendente(i)) n++; });
   return n;
 }
 function aLancar() {
@@ -573,13 +575,13 @@ function telaRevisao() {
 
   // XP
   if (xp) {
-    var novos = xp.itens.map(function (i, k) { return [i, k]; }).filter(function (x) { return !x[0].conhecido && (!x[0].duplicado || x[0].decisao === 'lancar'); });
-    var prontos = xp.itens.filter(function (i) { return i.conhecido && (!i.duplicado || i.decisao === 'lancar'); });
+    var novos = xp.itens.map(function (i, k) { return [i, k]; }).filter(function (x) { return (!x[0].conhecido || !x[0].categoria) && (!x[0].duplicado || x[0].decisao === 'lancar'); });
+    var prontos = xp.itens.filter(function (i) { return i.conhecido && i.categoria && (!i.duplicado || i.decisao === 'lancar'); });
     if (novos.length) h += '<div class="card">' + cab('Estabelecimentos novos · XP', novos.length + ' de ' + xp.itens.length + ' · confira a sugestão', true) + novos.map(function (x) {
       var i = x[0], k = x[1];
-      return '<div class="rev-item"><div class="lin1">' + selo('XP') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.estabelecimento) + '</b><div class="info">' + esc(String(i.data).slice(0, 5)) +
+      return '<div class="rev-item' + (xpPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('XP') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.estabelecimento) + '</b><div class="info">' + esc(String(i.data).slice(0, 5)) +
         (i.grupo ? ' · ' + i.grupo.itens.length + ' compras agrupadas' : '') + (i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
-        '<div class="duas"><input data-c="revXP" data-v="' + k + ':nome" value="' + esc(i.nome) + '" placeholder="Nome amigável" aria-label="Nome amigável">' +
+        '<div class="duas"><input data-c="revXP" data-v="' + k + ':nome" value="' + esc(i.nome) + '" placeholder="' + esc(i.estabelecimento) + '" aria-label="Nome amigável (vazio = nome da fatura)">' +
         '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div></div>';
     }).join('') + '</div>';
     h += '<div class="card" style="gap:0">' + '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarProntos"><div class="meio"><b>' + (r.mostrarProntos ? '▾ ' : '▸ ') + prontos.length + ' itens da XP já conhecidos</b><small>nome e categoria vêm do dicionário (Val_Unicos)</small></div><span class="valor">' + brl(soma(prontos)) + '</span></button>' +
@@ -598,13 +600,14 @@ function telaRevisao() {
   if (xp && xp.ignorados.length) h += '<div class="suave" style="font-size:12px">XP ignorados: ' + xp.ignorados.map(function (i) { return esc(i.descricao) + ' ' + v(brl(i.valor)) + ' (' + esc(i.motivo) + ')'; }).join(' · ') + '</div>';
 
   var pend = pendenciasRev(), n = aLancar();
-  h += '<div class="barra-fixa"><button class="botao" data-a="lancarRev"' + (pend || !n ? ' disabled' : '') + '>' + (pend ? 'Falta escolher ' + pend + (pend > 1 ? ' itens' : ' item') : 'Lançar ' + n + ' itens nas planilhas') + '</button></div>';
+  h += '<div class="barra-fixa"><button class="botao' + (pend ? ' pend' : '') + '" data-a="' + (pend ? 'irPendente' : 'lancarRev') + '"' + (!pend && !n ? ' disabled' : '') + '>' +
+    (pend ? 'Falta escolher ' + pend + (pend > 1 ? ' itens' : ' item') + ' · mostrar' : 'Lançar ' + n + ' itens nas planilhas') + '</button></div>';
   return h;
 }
 function revThuany(i, k) {
   var info = esc(String(i.data || '').slice(0, 5)) + (i.grupo ? ' · ' + i.grupo.itens.length + ' itens · grupo automático' : '') + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') +
     (i.sugestaoDe === 'encargo' ? ' · encargo: pessoal da Thuany' : i.sugestaoDe ? ' · como “' + esc(i.sugestaoDe) + '”' : '');
-  var h = '<div class="rev-item"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+  var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
     '<div class="chips peq">' + ['Família', 'Thuany', 'Mãe Thuany'].map(function (p) { return '<button class="chip ' + (i.pessoa === p ? 'ativo' : '') + '" data-a="revPessoa" data-v="' + k + ':' + p + '">' + p + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Família') h += '<select data-c="revTh" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>';
   else if (i.pessoa) h += '<div class="info">Informativo: não entra no rateio. Vai para a planilha da Thuany e para a aba pessoal dela.</div>';
@@ -618,7 +621,7 @@ function lancarRev() {
   var r = S.rev, dados = { ano: r.ano, mes: r.mes, xp: [], thuany: [], lembrar: [] };
   if (r.xp) r.xp.itens.forEach(function (i) {
     if (i.decisao !== 'lancar') return;
-    dados.xp.push({ data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: i.nome, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado });
+    dados.xp.push({ data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado });
   });
   if (r.thuany) r.thuany.itens.forEach(function (i) {
     if (i.decisao !== 'lancar') return;
@@ -792,6 +795,11 @@ var ACOES = {
   mostrarProntos: function () { S.rev.mostrarProntos = !S.rev.mostrarProntos; render(); },
   revPessoa: function (el) { var p = el.getAttribute('data-v').split(':'); var i = S.rev.thuany.itens[+p[0]]; i.pessoa = p[1]; render(); },
   lancarRev: lancarRev,
+  irPendente: function () {
+    var el = document.querySelector('.rev-item.pendente'); if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    var campo = el.querySelector('select, .chips'); if (campo && campo.focus) setTimeout(function () { campo.focus(); }, 400);
+  },
   verPainelLancado: function () { var r = S.rev; S.resultado = null; S.rev = null; S.aba = 'painel'; S.visao = 'familia'; S.envioRef = somarMes(r, 1); carregarInicio({ ano: r.ano, mes: r.mes }); },
   manual: function (el) {
     var p = el.getAttribute('data-v').split(':'); var catEl = document.getElementById('m-cat'); if (catEl) S.manual.categoria = catEl.value;
