@@ -434,38 +434,87 @@ function calcularPainel_(reg, cfg, ano, mes) {
   }
 
   // ---- compromissos dos próximos 4 meses
+  // A barra mostra só o que já é certo (parcelas + fixos) e o sazonal conhecido; a linha da média de 12 meses
+  // mostra a referência. Folga = média − comprometido: quanto sobra para o dia a dia mantendo a média.
   var compromissos = [];
   var fixos = (cfg.fixosCasa || []).map(function (f) { return { nome: f.nome, valor: f.valor, categoria: f.categoria || 'DESPESAS CASA', tipo: 'fixo' }; });
+  var ehLuz = function (x) { return /^LUZ$/.test(norm_(x.nome || x.estab)); };
   var luzMedia = r2_(mesesAnt.reduce(function (s, k) {
-    return s + reg.xp.filter(function (x) { return x.k === k && /^LUZ$/.test(norm_(x.nome || x.estab)); }).reduce(function (a, x) { return a + x.valor; }, 0);
+    return s + reg.xp.filter(function (x) { return x.k === k && ehLuz(x); }).reduce(function (a, x) { return a + x.valor; }, 0);
   }, 0) / 12);
   if (luzMedia > 0) fixos.push({ nome: 'Luz (média 12m)', valor: luzMedia, categoria: 'DESPESAS CASA', tipo: 'estimado' });
   var totalFixos = r2_(fixos.reduce(function (s, f) { return s + f.valor; }, 0));
+  var nomesFixos = {}; (cfg.fixosCasa || []).forEach(function (f) { nomesFixos[norm_(f.nome)] = 1; if (f.estab) nomesFixos[norm_(f.estab)] = 1; });
+  nomesFixos['LUZ'] = 1;
+
   // Parcelas da XP: parte da última fatura XP lançada até o mês (o mês escolhido pode ainda não ter a fatura)
   var kBase = 0;
   reg.xp.forEach(function (x) { if (x.k <= K && x.k > kBase && lerParcela_(x.parcela)) kBase = x.k; });
   var distBase = 0; if (kBase) { for (var kk2 = kBase; kk2 < K; kk2 = somarMesChave_(kk2, 1)) distBase++; }
+
+  // Sazonais: gastos da família de 100+ que, no mesmo mês do ano passado, apareceram e não se repetiram nos 11 meses seguintes,
+  // e que também apareceram há 2 anos ou são de categoria tipicamente anual (IPVA/seguro, educação, presentes, viagens).
+  var CAT_ANUAIS = { 'CARRO - IPVA/SEGURO': 1, 'SOPHIE - EDUCAÇÃO': 1, 'PRESENTES/DOAÇÕES': 1, 'VIAGENS': 1 };
+  var chaveItem = function (d) {   // "IFOOD DEZEMBRO" e "IFOOD NOVEMBRO" são o mesmo gasto: tira o nome do mês
+    var c = norm_(baseDoRotulo_(semParcelaNoNome_(d)));
+    MESES.forEach(function (m) { c = c.replace(new RegExp('\\b(DE\\s+)?' + m + '\\b', 'g'), ''); });
+    return c.replace(/\s+/g, ' ').trim();
+  };
+  function itensDoMes(k) {   // [{chave, nome, valor, categoria, parcelado}]
+    var m = {};
+    reg.xp.forEach(function (x) {
+      if (x.k !== k || !fam[norm_(x.categoria)]) return;
+      var c = chaveItem(x.nome || x.estab);
+      m[c] = m[c] || { chave: c, nome: semParcelaNoNome_(x.nome || x.estab), valor: 0, categoria: fam[norm_(x.categoria)], parcelado: false };
+      m[c].valor += x.valor; if (lerParcela_(x.parcela)) m[c].parcelado = true;
+    });
+    reg.thuany.forEach(function (t) {
+      if (t.pessoa !== 'Trindade' || t.valores[k] == null) return;
+      var c = chaveItem(t.descricao);
+      m[c] = m[c] || { chave: c, nome: baseDoRotulo_(t.descricao), valor: 0, categoria: fam[norm_(t.categoria)] || 'COMPRAS', parcelado: false };
+      m[c].valor += t.valores[k]; if (totalDoRotulo_(t.descricao)) m[c].parcelado = true;
+    });
+    return m;
+  }
+  function sazonaisDe(kf) {
+    if (cfg.sazonais === false) return [];
+    var kAno = somarMesChave_(kf, -12), base = itensDoMes(kAno), doisAnos = itensDoMes(somarMesChave_(kf, -24));
+    var depois = {};
+    for (var q = 1; q <= 11; q++) { var kq = somarMesChave_(kAno, q); if (kq > K) break; Object.keys(itensDoMes(kq)).forEach(function (c) { depois[c] = 1; }); }
+    return Object.keys(base).map(function (c) { return base[c]; }).filter(function (it) {
+      return it.valor >= 100 && !it.parcelado && !nomesFixos[it.chave] && !depois[it.chave] &&
+        (doisAnos[it.chave] || CAT_ANUAIS[norm_(it.categoria)]);
+    }).map(function (it) {
+      var d = deChave_(kAno);
+      return { nome: it.nome, valor: r2_(it.valor), categoria: it.categoria, quando: MESES_MIN[d.mes - 1] + '/' + String(d.ano).slice(2),
+        repetiu: !!doisAnos[it.chave] };
+    }).sort(function (x, y) { return y.valor - x.valor; });
+  }
+
   for (var a = 1; a <= 4; a++) {
     var kf = somarMesChave_(K, a), parcelas = [];
     reg.xp.forEach(function (x) {     // parcelas da XP que ainda vão cair
       var p = lerParcela_(x.parcela), n = a + distBase;
       if (x.k === kBase && p && fam[norm_(x.categoria)] && p.atual + n <= p.total)
-        parcelas.push({ nome: x.nome || x.estab, parcela: (p.atual + n) + ' de ' + p.total, valor: x.valor, categoria: fam[norm_(x.categoria)], fonte: 'XP' });
+        parcelas.push({ nome: semParcelaNoNome_(x.nome || x.estab), parcela: (p.atual + n) + ' de ' + p.total, valor: x.valor,
+          categoria: fam[norm_(x.categoria)], fonte: 'XP' });
     });
     reg.thuany.forEach(function (t) { // linhas da Thuany (família) já projetadas no mês
-      if (t.pessoa === 'Trindade' && t.valores[kf] != null && totalDoRotulo_(t.descricao))
-        parcelas.push({ nome: baseDoRotulo_(t.descricao), parcela: totalDoRotulo_(t.descricao) + 'x', valor: t.valores[kf], categoria: fam[norm_(t.categoria)] || 'COMPRAS', fonte: 'SAN' });
+      var tot = totalDoRotulo_(t.descricao);
+      if (t.pessoa === 'Trindade' && t.valores[kf] != null && tot) {
+        var n = parcelaDoRotulo_(t.descricao, kf, t.ano || deChave_(kf).ano);
+        parcelas.push({ nome: baseDoRotulo_(t.descricao), parcela: n ? n + ' de ' + tot : tot + 'x', valor: t.valores[kf],
+          categoria: fam[norm_(t.categoria)] || 'COMPRAS', fonte: 'SAN' });
+      }
     });
-    var porGrupoParc = {};
-    parcelas.concat(fixos).forEach(function (p) { var g = grupoDe_(p.categoria, cfg.grupos).grupo; porGrupoParc[g] = (porGrupoParc[g] || 0) + p.valor; });
-    var projecao = grupos.map(function (g) {
-      var desc = porGrupoParc[g.nome] || 0;
-      return { nome: g.nome, valor: r2_(Math.max(0, g.media - desc)), media: g.media, parcelas: r2_(desc) };
-    }).filter(function (p) { return p.valor > 0; });
+    parcelas.sort(function (x, y) { return y.valor - x.valor; });
+    var saz = sazonaisDe(kf);
     var tp = r2_(parcelas.reduce(function (s, p) { return s + p.valor; }, 0));
-    var tj = r2_(projecao.reduce(function (s, p) { return s + p.valor; }, 0));
-    compromissos.push({ ano: deChave_(kf).ano, mes: deChave_(kf).mes, parcelas: parcelas, fixos: fixos, projecao: projecao,
-      totalParcelas: tp, totalFixos: totalFixos, totalProjecao: tj, previsto: r2_(tp + totalFixos), total: r2_(tp + totalFixos + tj) });
+    var ts = r2_(saz.reduce(function (s, p) { return s + p.valor; }, 0));
+    var comprometido = r2_(tp + totalFixos + ts);
+    compromissos.push({ ano: deChave_(kf).ano, mes: deChave_(kf).mes, parcelas: parcelas, fixos: fixos, sazonais: saz,
+      totalParcelas: tp, totalFixos: totalFixos, totalSazonais: ts, comprometido: comprometido,
+      media: media12, folga: r2_(media12 - comprometido) });
   }
 
   // ---- pessoais
@@ -489,7 +538,7 @@ function calcularPainel_(reg, cfg, ano, mes) {
     grupos: grupos, mudancas: mudancas, serie: serie,
     repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, inicial: inicial,
       investimento: investimento, final: r2_(inicial - investimento) },
-    guardado: guardado, compromissos: compromissos, pessoais: pessoais
+    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais
   };
 }
 
@@ -500,7 +549,7 @@ function painel_(dados) {
   var ano = Number(dados.ano), mes = Number(dados.mes);
   var cfg = lerConfig_();
   cfg.categoriasFamilia = lerCategoriasFamilia_();
-  var anos = [ano - 1, ano];
+  var anos = [ano - 2, ano - 1, ano];   // 2 anos para trás: média de 12 meses e sazonais
   var reg = { xp: lerRegistrosXP_(anos), thuany: lerRegistrosThuany_(anos) };
   var p = calcularPainel_(reg, cfg, ano, mes);
   p.situacao = situacaoDoMes_(ano, mes, cfg);
@@ -571,7 +620,7 @@ function lerRegistrosThuany_(anos) {
         var n = l[c] === '' ? NaN : numero_(l[c]);
         if (isFinite(n) && n) { valores[colMes[c]] = (valores[colMes[c]] || 0) + n; tem = true; }
       });
-      if (tem) out.push({ descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
+      if (tem) out.push({ ano: a, descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
     });
   });
   return out;
@@ -590,6 +639,10 @@ function inicio_(dados, email) {
   var meses = {}; reg.xp.forEach(function (x) { meses[x.k] = 1; });
   var lista = Object.keys(meses).map(Number).sort(function (a, b) { return a - b; });
   var ultimo = lista.length ? lista[lista.length - 1] : chaveMes_(anoHoje, hoje.getMonth() + 1);
+  // o seletor também mostra o mês atual e os 3 seguintes, mesmo ainda sem fatura
+  var kHoje = chaveMes_(anoHoje, hoje.getMonth() + 1);
+  for (var f = 0; f <= 3; f++) { var kx = somarMesChave_(kHoje, f); if (lista.indexOf(kx) < 0) lista.push(kx); }
+  lista.sort(function (a, b) { return a - b; });
   var ref = dados && dados.ano ? chaveMes_(Number(dados.ano), Number(dados.mes)) : ultimo;
   var proximo = somarMesChave_(ultimo, 1);
   var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes);
@@ -603,4 +656,25 @@ function inicio_(dados, email) {
     proximoAEnviar: deChave_(proximo),
     painel: painel
   };
+}
+
+
+/** "Ar Condicionado Split (9 de 12)" -> "Ar Condicionado Split"; também "(de 1)". */
+function semParcelaNoNome_(nome) { return String(nome || '').replace(/\s*\((\d+\s*)?de\s*\d+\)\s*$/i, '').trim(); }
+
+/**
+ * Número da parcela de um rótulo da Lançamentos no mês kf. "NIKE 3x(nov-jan27)" em dez/26 -> 2.
+ * O ano de início não está escrito: testa o ano da aba, o anterior e o seguinte e fica com o que põe kf dentro do parcelamento.
+ */
+function parcelaDoRotulo_(rotulo, kf, anoAba) {
+  var tot = totalDoRotulo_(rotulo), m = String(rotulo).match(/\(\s*([a-zç]{3})\d{0,2}\s*-/i);
+  if (!tot || !m) return null;
+  var idx = MESES_MIN.indexOf(m[1].toLowerCase()); if (idx < 0) return null;
+  var tentativas = [anoAba, anoAba - 1, anoAba + 1];
+  for (var i = 0; i < tentativas.length; i++) {
+    var ini = chaveMes_(tentativas[i], idx + 1), n = 1;
+    for (var k = ini; k < kf && n <= tot + 1; k = somarMesChave_(k, 1)) n++;
+    if (ini <= kf && n <= tot) return n;
+  }
+  return null;
 }

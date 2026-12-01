@@ -218,7 +218,7 @@ function kpis(p) {
         : '<span class="det"><b>' + pct(p.variacaoMedia) + '</b> vs média 12m</span><span class="det"><b>' + pct(p.variacaoAnoPassado) + '</b> vs ' + mesCurto(ap) + '</span>') + '</div>' +
     '<div class="kpi"><span class="rot">Gasto família · últimos 6 meses (mil R$)</span><div class="mini">' + barras + '</div></div>' +
     '<div class="kpi"><span class="rot">Guardado total</span><span class="num">' + brl0(p.guardado) + '</span>' +
-      '<span class="det baixa" style="font-weight:600">' + v('+' + brl0(invMes)) + ' este mês</span></div>' +
+      (p.guardadoNoMes > 0 ? '<span class="det baixa" style="font-weight:600">' + v('+' + brl0(p.guardadoNoMes)) + ' este mês</span>' : '') + '</div>' +
     '</div>';
 }
 
@@ -280,26 +280,41 @@ function repasse(p) {
 }
 
 function compromissos(p) {
+  // Barra = o que já é certo (parcelas + fixos) + sazonal conhecido; linha tracejada = média de 12 meses; folga = média − comprometido.
   var c = p.compromissos; if (!c || !c.length) return '';
-  var maior = Math.max.apply(null, c.map(function (m) { return m.total; }).concat([1]));
-  var sel = c[S.compSel] || c[0];
+  var media = c[0].media || 0;
+  var maior = Math.max.apply(null, c.map(function (m) { return m.comprometido; }).concat([media, 1]));
+  var H = 128, sel = c[S.compSel] || c[0];
+  var yMedia = Math.round(media / maior * H);
   var cols = c.map(function (m, i) {
-    var hTot = 128, hPrev = Math.round(m.previsto / maior * hTot), hProj = Math.round(m.totalProjecao / maior * hTot);
-    return '<button data-a="compSel" data-v="' + i + '" class="' + (i === S.compSel ? 'sel' : '') + '" aria-label="Detalhar ' + MESES[m.mes - 1] + '">' +
-      '<span class="tot">' + num(m.total / 1000, 1) + ' mil</span><span class="pilha"><span class="proj" style="height:' + hProj + 'px"></span>' +
-      '<span class="prev" style="height:' + Math.max(hPrev, 16) + 'px">' + (hPrev >= 16 ? num(m.previsto / 1000, 1) : '') + '</span></span>' +
-      '<span class="mes">' + MES3[m.mes - 1] + '</span></button>';
+    var certo = m.totalParcelas + m.totalFixos, hCerto = Math.max(4, Math.round(certo / maior * H)), hSaz = Math.round(m.totalSazonais / maior * H);
+    var acima = m.comprometido > media;
+    return '<button data-a="compSel" data-v="' + i + '" class="' + (i === S.compSel ? 'sel' : '') + (acima ? ' acima' : '') + '" aria-label="Detalhar ' + MESES[m.mes - 1] + '">' +
+      '<span class="tot">' + num(m.comprometido, 0) + '</span><span class="pilha">' +
+      (hSaz ? '<span class="saz" style="height:' + hSaz + 'px"></span>' : '') +
+      '<span class="prev" style="height:' + hCerto + 'px"></span></span>' +
+      '<span class="mes">' + MES3[m.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span></button>';
   }).join('');
-  var lista = function (arr, fn) { return arr.map(fn).join(''); };
-  var det = '<div class="caixa"><div class="linha-valor" style="color:var(--texto)"><b style="font-size:13px">' + MESES[sel.mes - 1] + ' ' + sel.ano + '</b><b>' + brl0(sel.total) + '</b></div>' +
-    '<h4>Parcelas · ' + v(brl(sel.totalParcelas)) + '</h4>' +
-    (sel.parcelas.length ? lista(sel.parcelas, function (x) { return '<div class="linha-valor"><span>' + selo(x.fonte) + ' ' + esc(x.nome) + ' <small>' + esc(x.parcela) + '</small></span><span>' + brl(x.valor) + '</span></div>'; }) : '<span class="suave" style="font-size:12px">Nenhuma parcela.</span>') +
-    '<h4>Fixos · ' + v(brl(sel.totalFixos)) + '</h4>' +
-    lista(sel.fixos, function (x) { return '<div class="linha-valor"><span>' + esc(x.nome) + '</span><span>' + brl(x.valor) + '</span></div>'; }) +
-    '<h4>Projeção · ' + v(brl(sel.totalProjecao)) + ' <span style="font-weight:400">(média 12m − o que já está previsto)</span></h4>' +
-    lista(sel.projecao, function (x) { return '<div class="linha-valor"><span>' + esc(x.nome) + '</span><span>' + brl0(x.valor) + '</span></div>'; }) + '</div>';
-  return '<div class="card">' + cab('Compromissos dos próximos meses', 'parcelas + fixos + projeção') + '<div class="colunas">' + cols + '</div>' +
-    '<div class="legenda"><span><i></i>Previsto (parcelas + fixos)</span><span><i style="opacity:.28"></i>Projeção</span></div>' + det + '</div>';
+  var linhaMedia = media ? '<span class="linha-media" style="bottom:' + (yMedia + 21) + 'px"><small>média 12m ' + v(brl0(media)) + '</small></span>' : '';
+  var tit = function (nome, qtd, total) { return '<div class="sec-comp"><span>' + nome + ' · ' + qtd + '</span><span>' + brl(total) + '</span></div>'; };
+  var linha = function (seloTxt, nome, meta, valor) {
+    return '<div class="lin-comp"><span>' + (seloTxt ? selo(seloTxt) + ' ' : '') + '<b>' + esc(nome) + '</b>' + (meta ? ' <span class="suave">· ' + meta + '</span>' : '') + '</span><span class="v">' + brl(valor) + '</span></div>';
+  };
+  var folga = sel.folga;
+  var det = '<div class="caixa">' +
+    '<div class="linha-valor" style="color:var(--texto)"><b style="font-size:14px">' + MES3[sel.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + ' · comprometido</b><b style="font-size:15px">' + brl(sel.comprometido) + '</b></div>' +
+    '<div class="linha-valor"><span>Média de 12 meses ' + v(brl0(media)) + '</span><span class="' + (folga < 0 ? 'alta' : 'baixa') + '" style="font-weight:700">' +
+      (folga < 0 ? 'acima da média ' + brl(-folga) : 'folga ' + brl(folga)) + '</span></div>' +
+    tit('Parcelas', sel.parcelas.length, sel.totalParcelas) +
+    (sel.parcelas.length ? sel.parcelas.map(function (x) { return linha(x.fonte, x.nome, esc(x.parcela) + ' · ' + esc(rotuloCat(x.categoria)), x.valor); }).join('') : '<span class="suave" style="font-size:12px">Nenhuma parcela.</span>') +
+    tit('Fixos', sel.fixos.length, sel.totalFixos) +
+    sel.fixos.map(function (x) { return linha('', x.nome, x.tipo === 'estimado' ? 'estimado' : 'fixo', x.valor); }).join('') +
+    (sel.sazonais.length ? tit('Sazonais', sel.sazonais.length, sel.totalSazonais) +
+      sel.sazonais.map(function (x) { return linha('', x.nome, 'em ' + esc(x.quando) + ' · ' + esc(rotuloCat(x.categoria)), x.valor); }).join('') : '') +
+    '</div>';
+  return '<div class="card">' + cab('Compromissos dos próximos meses', 'já comprometido × média 12m') +
+    '<div class="colunas-wrap">' + linhaMedia + '<div class="colunas">' + cols + '</div></div>' +
+    '<div class="legenda"><span><i></i>Parcelas + fixos</span><span><i style="opacity:.55"></i>Sazonal (ano passado)</span><span><i class="tracejado"></i>Média 12m</span></div>' + det + '</div>';
 }
 
 function listaSimples(itens, vazio) {
@@ -563,7 +578,7 @@ function telaRevisao() {
     if (novos.length) h += '<div class="card">' + cab('Estabelecimentos novos · XP', novos.length + ' de ' + xp.itens.length + ' · confira a sugestão', true) + novos.map(function (x) {
       var i = x[0], k = x[1];
       return '<div class="rev-item"><div class="lin1">' + selo('XP') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.estabelecimento) + '</b><div class="info">' + esc(String(i.data).slice(0, 5)) +
-        (i.grupo ? ' · ' + i.grupo.itens.length + ' compras agrupadas' : '') + (i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (i.sugestaoDe ? ' · parecido com “' + esc(i.sugestaoDe) + '”' : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+        (i.grupo ? ' · ' + i.grupo.itens.length + ' compras agrupadas' : '') + (i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
         '<div class="duas"><input data-c="revXP" data-v="' + k + ':nome" value="' + esc(i.nome) + '" placeholder="Nome amigável" aria-label="Nome amigável">' +
         '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div></div>';
     }).join('') + '</div>';
@@ -722,6 +737,11 @@ function telaAjustes() {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.nome) + '</small></div><button class="x" data-a="tirarRegra" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') + linha('Mesmo estabelecimento no mesmo mês', 'vale para XP e Santander · parcelas nunca agrupam', '<input type="checkbox" style="width:22px;min-height:22px" data-c="cfgMesmo"' + (c.agruparMesmoEstabelecimento !== false ? ' checked' : '') + '>') +
     '<button class="botao sec peq" data-a="novaRegra">+ Nova regra</button></div>';
+  h += '<div class="card">' + cab('Compromissos', 'próximos meses no painel', true) +
+    linha('Avisar gastos sazonais', 'o que só aparece naquele mês do ano (IPVA, matrícula…)', '<input type="checkbox" style="width:22px;min-height:22px" data-c="cfgSaz"' + (c.sazonais !== false ? ' checked' : '') + '>') + '</div>';
+  h += '<div class="card">' + cab('Palavras-chave das sugestões', 'estabelecimento novo da XP cujo nome contém a palavra', true) + (c.palavrasChave || []).map(function (g, i) {
+    return '<div class="ajuste"><div class="meio"><span>' + esc(g.palavra) + '</span><small>' + esc(rotuloCat(g.categoria)) + '</small></div><button class="x" data-a="tirarPalavra" data-v="' + i + '" aria-label="Remover">×</button></div>';
+  }).join('') + '<button class="botao sec peq" data-a="novaPalavra">+ Nova palavra-chave</button></div>';
   h += '<div class="card">' + cab('Regras aprendidas', 'criadas nas revisões', true) + ((c.regrasAprendidas || []).length ? c.regrasAprendidas.map(function (g, i) {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.pessoa) + (g.categoria ? ' · ' + esc(rotuloCat(g.categoria)) : '') + '</small></div><button class="x" data-a="tirarAprendida" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') : '<span class="suave" style="font-size:13px">Nenhuma ainda. Marque “Lembrar” na revisão.</span>') + '</div>';
@@ -802,6 +822,16 @@ var ACOES = {
     if (!p || !n) { toast('Preencha os dois campos.'); return; }
     fecharFolha(); salvarCfg({ regrasAgrupamento: S.config.regrasAgrupamento.concat([{ padrao: p, nome: n }]) }); render();
   },
+  tirarPalavra: function (el) { var l = S.config.palavrasChave.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ palavrasChave: l }); render(); },
+  novaPalavra: function () {
+    folha('<h3>Nova palavra-chave</h3><label class="campo">Palavra (o começo basta: SORVET pega SORVETERIA)<input id="np-p" placeholder="SORVET"></label>' +
+      '<label class="campo">Categoria<select id="np-c">' + opcoesCategorias('', 'Escolher categoria') + '</select></label><button class="botao" data-a="salvarPalavra">Adicionar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarPalavra: function () {
+    var p = document.getElementById('np-p').value.trim().toUpperCase(), c = document.getElementById('np-c').value;
+    if (!p || !c) { toast('Preencha a palavra e a categoria.'); return; }
+    fecharFolha(); salvarCfg({ palavrasChave: [{ palavra: p, categoria: c }].concat(S.config.palavrasChave || []) }); render();
+  },
   tirarAprendida: function (el) { var l = S.config.regrasAprendidas.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ regrasAprendidas: l }); render(); },
   sair: function () { sair(false); }
 };
@@ -828,6 +858,7 @@ var MUDANCAS = {
   cfgAlerta: function (el) { salvarCfg({ alertaVariacao: +el.value }); },
   cfgFixo: function (el) { var n = lerValor(el.value); if (!(n >= 0)) return; var l = S.config.fixosCasa.map(function (f) { return Object.assign({}, f); }); l[+el.getAttribute('data-v')].valor = n; salvarCfg({ fixosCasa: l }); },
   cfgLuz: function (el) { salvarCfg({ luzPedirTodoMes: el.checked }); },
+  cfgSaz: function (el) { salvarCfg({ sazonais: el.checked }); },
   cfgMesmo: function (el) { salvarCfg({ agruparMesmoEstabelecimento: el.checked }); }
 };
 document.addEventListener('click', function (ev) {

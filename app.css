@@ -234,3 +234,19 @@ select { appearance: auto; }
 /* repasse invertido (Trindade → Thuany) sempre em vermelho */
 .cab span .alta, .cab .alta, .total-repasse b.alta, .total-repasse .alta, .kpi .alta, .kpi .num.alta { color: var(--alta); }
 .linha-valor > .alta { color: var(--alta); }
+
+/* compromissos: comprometido × média */
+.colunas-wrap { position: relative; }
+.linha-media { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--suave); opacity: .8; pointer-events: none; z-index: 1; }
+.linha-media small { position: absolute; right: 0; top: -17px; font-size: 10px; color: var(--suave); background: var(--card); padding: 0 4px; }
+.colunas .saz { display: block; background: var(--barra); opacity: .55; }
+.colunas .acima .prev, .colunas .acima .saz { background: var(--alta); }
+.colunas .acima .tot { color: var(--alta); }
+.legenda i.tracejado { background: none; border-top: 1.5px dashed var(--suave); height: 0; width: 14px; border-radius: 0; }
+.sec-comp { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; color: var(--suave); margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--linha); }
+.sec-comp span:last-child { font-weight: 600; white-space: nowrap; }
+.lin-comp { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; align-items: baseline; }
+.lin-comp > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.lin-comp b { font-weight: 600; }
+.lin-comp > span:last-child { font-weight: 700; white-space: nowrap; }
+.lin-comp .selo { vertical-align: 1px; }
