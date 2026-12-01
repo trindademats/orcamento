@@ -68,7 +68,7 @@ button { font-family: inherit; color: inherit; }
 .chips.rolar { flex-wrap: wrap; }
 
 /* mini barras (6 meses) */
-.mini { display: flex; gap: 3px; align-items: flex-end; height: 78px; }
+.mini { display: flex; gap: 3px; align-items: flex-end; height: 78px; margin-top: 10px; }
 .mini > div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .mini span { font-size: 11px; color: var(--suave); }
 .mini i { display: block; width: 100%; max-width: 16px; background: var(--trilho); border-radius: 3px 3px 1px 1px; }
@@ -79,6 +79,15 @@ button { font-family: inherit; color: inherit; }
 .mudou .pct { min-width: 44px; font-weight: 700; }
 
 /* tabela de categorias */
+/* situação dos arquivos do mês */
+.arquivos { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.arq-ico { position: relative; width: 38px; height: 30px; border-radius: 8px; border: 0; background: var(--cor); color: var(--corTexto);
+  font-size: 10px; font-weight: 800; cursor: pointer; padding: 0; }
+.arq-ico.falta { opacity: .3; }
+.arq-ico.desligado { background: var(--trilho); color: var(--suave); opacity: .45; cursor: default; }
+.arq-ico.feito { cursor: default; }
+.arq-ico i { position: absolute; top: -7px; right: -7px; width: 17px; height: 17px; border-radius: 50%; background: #16C25B; color: #FFFFFF;
+  font-style: normal; font-size: 10px; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
 .tab-cat .lin { display: grid; grid-template-columns: 14px 98px minmax(0,1fr) 50px 46px 38px; gap: 6px; align-items: center; }
 .tab-cat .tit { font-size: 11px; color: var(--suave); }
 .tab-cat .tit span:nth-child(n+4) { text-align: right; }
@@ -159,8 +168,9 @@ select { appearance: auto; }
 
 /* envio de arquivos */
 .envio { border: 1.5px dashed var(--cor, var(--linha)); border-radius: 14px; padding: 14px; display: flex; gap: 12px; align-items: center; cursor: pointer; background: var(--card); }
-.envio .ico { width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
-  background: var(--cor); color: var(--corTexto, #FFFFFF); opacity: .8; flex: none; font-weight: 800; font-size: 12px; }
+.envio .ico { width: 44px; height: 44px; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: var(--cor); color: var(--corTexto, #FFFFFF); opacity: .8; flex: none; }
+.envio .ico small { font-size: 8px; font-weight: 800; letter-spacing: .03em; line-height: 1; }
 .envio .meio { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .envio .meio b { font-size: 14px; }
 .envio .meio small { font-size: 12px; color: var(--suave); }
@@ -220,3 +230,7 @@ select { appearance: auto; }
   .subs .s { grid-template-columns: 170px minmax(0,1fr) 80px 80px; }
 }
 @media (max-width: 959px) { .tela .grade > div { display: contents; } .tela .grade { display: contents; } }
+
+/* repasse invertido (Trindade → Thuany) sempre em vermelho */
+.cab span .alta, .cab .alta, .total-repasse b.alta, .total-repasse .alta, .kpi .alta, .kpi .num.alta { color: var(--alta); }
+.linha-valor > .alta { color: var(--alta); }

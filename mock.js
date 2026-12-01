@@ -32,7 +32,13 @@
   var detalhes = { 'IFOOD NOVEMBRO': [{ origem: 'SAN', data: '02/11/2026', descricao: 'IFD*RESTAURANTE A', valor: 80 }, { origem: 'SAN', data: '09/11/2026', descricao: 'IFD*PIZZARIA B', valor: 64.5 }] };
 
   function mesesDisp() { var m = {}; xp.forEach(function (x) { m[x.k] = 1; }); return Object.keys(m).map(Number).sort().map(function (k) { return { ano: Math.floor(k / 100), mes: k % 100 }; }); }
-  function painel(a, m) { var c = JSON.parse(JSON.stringify(cfg)); c.categoriasFamilia = CATS.slice(0, 24); return calcularPainel_({ xp: xp, thuany: thuany }, c, a, m); }
+  function painel(a, m) {
+    var c = JSON.parse(JSON.stringify(cfg)); c.categoriasFamilia = CATS.slice(0, 24);
+    var p = calcularPainel_({ xp: xp, thuany: thuany }, c, a, m);
+    p.situacao = a * 100 + m < 202611 ? { xp: true, san: true, deb: true, nu: null, antigo: true } : { xp: !/aberto/.test(location.search), san: true, deb: false, nu: null };
+    if (/neg/.test(location.search)) { p.repasse.inicial = -893.37; p.repasse.final = -2893.37; }
+    return p;
+  }
   function demora(x, ms) { return new Promise(function (ok) { setTimeout(function () { ok(JSON.parse(JSON.stringify(x))); }, ms || 350); }); }
   var fam = {}; CATS.slice(0, 24).forEach(function (c) { fam[c] = 1; });
 

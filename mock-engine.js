@@ -40,7 +40,7 @@ function lerParcela_(p) {
 /** Parcela no formato da ANO: "3 de 12" ou "-". */
 function parcelaANO_(p) {
   var x = lerParcela_(p);
-  return x ? (x.atual + ' de ' + x.total) : '-';
+  return x && x.total > 1 ? (x.atual + ' de ' + x.total) : '-';   // "1 de 1" e "de 1" = à vista
 }
 
 /** Soma meses: (ano, mes 1..12) + n -> {ano, mes} */
@@ -441,12 +441,16 @@ function calcularPainel_(reg, cfg, ano, mes) {
   }, 0) / 12);
   if (luzMedia > 0) fixos.push({ nome: 'Luz (média 12m)', valor: luzMedia, categoria: 'DESPESAS CASA', tipo: 'estimado' });
   var totalFixos = r2_(fixos.reduce(function (s, f) { return s + f.valor; }, 0));
+  // Parcelas da XP: parte da última fatura XP lançada até o mês (o mês escolhido pode ainda não ter a fatura)
+  var kBase = 0;
+  reg.xp.forEach(function (x) { if (x.k <= K && x.k > kBase && lerParcela_(x.parcela)) kBase = x.k; });
+  var distBase = 0; if (kBase) { for (var kk2 = kBase; kk2 < K; kk2 = somarMesChave_(kk2, 1)) distBase++; }
   for (var a = 1; a <= 4; a++) {
     var kf = somarMesChave_(K, a), parcelas = [];
     reg.xp.forEach(function (x) {     // parcelas da XP que ainda vão cair
-      var p = lerParcela_(x.parcela);
-      if (x.k === K && p && fam[norm_(x.categoria)] && p.atual + a <= p.total)
-        parcelas.push({ nome: x.nome || x.estab, parcela: (p.atual + a) + ' de ' + p.total, valor: x.valor, categoria: fam[norm_(x.categoria)], fonte: 'XP' });
+      var p = lerParcela_(x.parcela), n = a + distBase;
+      if (x.k === kBase && p && fam[norm_(x.categoria)] && p.atual + n <= p.total)
+        parcelas.push({ nome: x.nome || x.estab, parcela: (p.atual + n) + ' de ' + p.total, valor: x.valor, categoria: fam[norm_(x.categoria)], fonte: 'XP' });
     });
     reg.thuany.forEach(function (t) { // linhas da Thuany (família) já projetadas no mês
       if (t.pessoa === 'Trindade' && t.valores[kf] != null && totalDoRotulo_(t.descricao))
@@ -498,7 +502,28 @@ function painel_(dados) {
   cfg.categoriasFamilia = lerCategoriasFamilia_();
   var anos = [ano - 1, ano];
   var reg = { xp: lerRegistrosXP_(anos), thuany: lerRegistrosThuany_(anos) };
-  return calcularPainel_(reg, cfg, ano, mes);
+  var p = calcularPainel_(reg, cfg, ano, mes);
+  p.situacao = situacaoDoMes_(ano, mes, cfg);
+  return p;
+}
+
+/**
+ * Quais arquivos do mês já foram lançados pelo app (lê a App_Itens).
+ * Meses antes de "inicioApp" foram lançados à mão: contam como completos.
+ */
+function situacaoDoMes_(ano, mes, cfg) {
+  var ini = String(cfg.inicioApp || '2026-12').split('-');
+  if (chaveMes_(ano, mes) < chaveMes_(+ini[0], +ini[1])) return { xp: true, san: true, deb: true, nu: null, antigo: true };
+  var s = { xp: false, san: false, deb: false, nu: null };
+  var det = detalhesDoMes_(ano, mes);
+  Object.keys(det).forEach(function (k) {
+    (det[k].itens || []).forEach(function (it) {
+      if (it.origem === 'XP') s.xp = true;
+      if (it.origem === 'SAN') s.san = true;
+      if (it.origem === 'DEB') s.deb = true;
+    });
+  });
+  return s;
 }
 
 function lerCategoriasFamilia_() {
@@ -567,6 +592,8 @@ function inicio_(dados, email) {
   var ultimo = lista.length ? lista[lista.length - 1] : chaveMes_(anoHoje, hoje.getMonth() + 1);
   var ref = dados && dados.ano ? chaveMes_(Number(dados.ano), Number(dados.mes)) : ultimo;
   var proximo = somarMesChave_(ultimo, 1);
+  var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes);
+  painel.situacao = situacaoDoMes_(deChave_(ref).ano, deChave_(ref).mes, cfg);
   return {
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
     config: cfg,
@@ -574,6 +601,6 @@ function inicio_(dados, email) {
     meses: lista.map(deChave_),
     ultimoLancado: deChave_(ultimo),
     proximoAEnviar: deChave_(proximo),
-    painel: calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes)
+    painel: painel
   };
 }
