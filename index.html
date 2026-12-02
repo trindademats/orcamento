@@ -8,20 +8,20 @@
 <title>Orçamento familiar</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="app.css?v=0.3.1">
+<link rel="stylesheet" href="app.css?v=0.4.0">
 <link rel="manifest" href="manifest.json">
 </head>
 <body>
 <div id="app"><div class="carregando" style="padding-top:30vh"><div class="roda"></div>Abrindo…</div></div>
-<script src="config.js?v=0.3.1"></script>
+<script src="config.js?v=0.4.0"></script>
 <script>
   // modo demonstração: sem API configurada ou com ?mock na URL
   if (/[?&]mock\b/.test(location.search) || !window.APP_CONFIG.API_URL) {
-    document.write('<script src="mock-engine.js?v=0.3.1"><\/script><script src="mock.js?v=0.3.1"><\/script>');
+    document.write('<script src="mock-engine.js?v=0.4.0"><\/script><script src="mock.js?v=0.4.0"><\/script>');
   } else {
     document.write('<script src="https://accounts.google.com/gsi/client" async defer><\/script>');
   }
 </script>
-<script src="app.js?v=0.3.1"></script>
+<script src="app.js?v=0.4.0"></script>
 </body>
 </html>

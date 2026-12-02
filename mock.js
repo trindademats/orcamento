@@ -17,6 +17,9 @@
     ['Lanchonete Demo', 'COMER FORA', 250], ['Café Teste', 'CAFÉ DA TARDE', 120], ['Posto Alfa', 'CARRO - Combustível', 560], ['Pedágio', 'CARRO - Estac/Pedágio/Lavagem', 90],
     ['Farmácia Beta', 'SAÚDE - Farmácia', 210], ['Parquinho Gama', 'SOPHIE - Parquinhos', 140], ['Loja Infantil', 'SOPHIE - Vestuário/Brinq.', 230], ['Pet Shop', 'PETS - Ração/Brinq', 190],
     ['Banho Pet', 'PETS - Banho', 120], ['Cinema Delta', 'LAZER', 160], ['Loja de Departamento', 'COMPRAS', 480], ['Assinatura Streaming', 'PESSOAL', 210], ['Seguro do carro dela', 'PESSOAL THUANY', 256.45]];
+  var rasc = { leituras: {}, decisoes: {}, lancados: {} }, repasses = {};
+  function sitRasc() { var f = {}; ['XP', 'SAN', 'DEB'].forEach(function (k) { var l = rasc.leituras[k]; f[k] = l ? { arquivo: l.arquivo, quando: l.quando, resumo: l.resumo } : null; });
+    return { fontes: f, decididos: Object.keys(rasc.decisoes).length, lancados: Object.keys(rasc.lancados).length, salvoEm: rasc.salvoEm }; }
   var xp = [], thuany = [], hoje = { ano: 2026, mes: 11 };
   for (var i = 0; i < 24; i++) {
     var d = somarMeses_(hoje.ano, hoje.mes, -23 + i), k = d.ano * 100 + d.mes;
@@ -32,9 +35,11 @@
   var detalhes = { 'IFOOD NOVEMBRO': [{ origem: 'SAN', data: '02/11/2026', descricao: 'IFD*RESTAURANTE A', valor: 80 }, { origem: 'SAN', data: '09/11/2026', descricao: 'IFD*PIZZARIA B', valor: 64.5 }] };
 
   function mesesDisp() { var m = {}; xp.forEach(function (x) { m[x.k] = 1; }); return Object.keys(m).map(Number).sort().map(function (k) { return { ano: Math.floor(k / 100), mes: k % 100 }; }); }
-  function painel(a, m) {
+  function painel(a, m, etapa) {
     var c = JSON.parse(JSON.stringify(cfg)); c.categoriasFamilia = CATS.slice(0, 24);
-    var p = calcularPainel_({ xp: xp, thuany: thuany }, c, a, m);
+    var p = calcularPainel_({ xp: xp, thuany: thuany }, c, a, m, { etapa: etapa || 'completo' });
+    p.tempos = { cache: Math.random() > .5, lerXP: 900, lerThuany: 600, calcular: 40, total: 1600 };
+    p.repasseFeito = repasses[a + '-' + m] || null;
     p.situacao = a * 100 + m < 202611 ? { xp: true, san: true, deb: true, nu: null, antigo: true } : { xp: !/aberto/.test(location.search), san: true, deb: false, nu: null };
     if (/neg/.test(location.search)) { p.repasse.inicial = -893.37; p.repasse.final = -2893.37; }
     return p;
@@ -46,9 +51,38 @@
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
       return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.2.0' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
-        categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes) }, 500);
+        categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
-    if (acao === 'painel') return demora(painel(d.ano, d.mes));
+    if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
+    // ---- rascunho, desfazer, repasse, manutenção (modo demonstração)
+    if (acao === 'situacaoRascunho') return demora(sitRasc());
+    if (acao === 'lerFonte') {
+      rasc.leituras[d.fonte] = { arquivo: d.nome, quando: new Date().toISOString(), resumo: d.fonte === 'XP' ? 'CSV lido' : d.fonte === 'SAN' ? '6 linhas · ✓ soma confere' : '4 movimentos', dados: d };
+      return demora(sitRasc(), 800);
+    }
+    if (acao === 'abrirRevisao') {
+      var L = rasc.leituras;
+      return Promise.all([L.SAN ? window.MockAPI('lerSantander', {}) : null, L.DEB ? window.MockAPI('lerExtrato', { ano: d.ano, mes: d.mes - 1 }) : null]).then(function (x) {
+        return window.MockAPI('prepararRevisao', { ano: d.ano, mes: d.mes, csvXP: L.XP && L.XP.dados.csv, santander: x[0], extrato: x[1] }).then(function (rev) {
+          var n = 0; [].concat(rev.xp ? rev.xp.itens : [], rev.thuany ? rev.thuany.itens : []).forEach(function (it) {
+            it.chave = 'k' + (n++); var dc = rasc.decisoes[it.chave]; if (dc) Object.keys(dc).forEach(function (k) { it[k] = dc[k]; }); if (rasc.lancados[it.chave]) it.lancado = 'L1'; });
+          rev.leitura = { XP: L.XP ? { arquivo: L.XP.arquivo, quando: L.XP.quando, linhas: lerCSVXP_(L.XP.dados.csv).map(function (l) { return { data: l.data, estabelecimento: l.estabelecimento, valor: l.valor, parcela: l.parcela }; }) } : null,
+            SAN: L.SAN ? { arquivo: L.SAN.arquivo, quando: L.SAN.quando, conferencia: x[0].conferencia, tabela: x[0].itens.map(function (i) { return { data: i.data.slice(0, 5), descricao: i.descricao, parcela: i.parcela === '-' ? '' : i.parcela, valor: i.valor, secao: 'DESPESAS' }; })
+              .concat([{ data: '05/11', descricao: 'PAGAMENTO DE FATURA', parcela: '', valor: -4000, secao: 'PAGAMENTOS_E_CREDITOS' }]) } : null,
+            DEB: L.DEB ? { arquivo: L.DEB.arquivo, quando: L.DEB.quando, tabela: [{ imagem: 1, data: '10/11', tipo: 'Pix enviado', descricao: 'Loja de cosméticos', valor: 117.82, entrada: false }, { imagem: 1, data: '11/11', tipo: 'Pix recebido', descricao: 'Fulano', valor: 590, entrada: true }] } : null };
+          rev.salvoEm = rasc.salvoEm; return rev;
+        });
+      });
+    }
+    if (acao === 'salvarDecisoes') { Object.assign(rasc.decisoes, d.decisoes); rasc.salvoEm = new Date().toISOString(); return demora({ salvoEm: rasc.salvoEm }, 300); }
+    if (acao === 'descartarRascunho') { rasc = { leituras: {}, decisoes: {}, lancados: {} }; return demora({ apagado: true }); }
+    if (acao === 'desfazer') return demora({ lote: 'L1', quando: new Date().toISOString(), quem: 'demo@exemplo.com', problemas: 0, desfeito: !d.simular, voltaramAoRascunho: 2,
+      itens: [{ destino: 'XP', linha: 972, descricao: 'LOJA NOVA LTDA', valor: 89.9, ok: true }, { destino: 'THUANY', linha: 251, descricao: 'JOALHERIA EXEMPLO 2x(dez-jan27)', valor: 160, ok: true }] });
+    if (acao === 'registrarRepasse') { var k = d.ano + '-' + d.mes; if (d.valor === '') delete repasses[k]; else repasses[k] = { valor: d.valor, data: d.data }; return demora(repasses[k] || null); }
+    if (acao === 'categorias') return demora(CATS.slice(0, 26).map(function (c, i) { return { nome: c, familia: i < 24, original: true, protegida: false }; }).concat([{ nome: 'EDUCAÇÃO - Cursos', familia: true, original: false }, { vagas: 5 }]));
+    if (acao === 'conferirDicionario') return demora({ linhas: 767, desalinhadas: 0, exemplos: [] });
+    if (acao === 'parteA') return demora({ simulacao: d.simular, mudancas: d.simular ? [{ celula: 'App_Calc!B1', de: '...{TRIM(Relatorio!$B$12:$B$34);TRIM(Relatorio!$B$38)}...', para: '...FILTER(TRIM($F$2:$F$60);$F$2:$F$60<>"")...' }] : [], conferencia: '✓ blocos conferem' });
+    if (acao === 'virarAno') return demora({ simulacao: d.simular, ano: d.ano, passos: ['Criar ANO27 (tabela Registros27) a partir de ANO26, com 1 linha vazia.', 'Criar Lançamentos27 com 12 parcelas que continuam.'], avisos: [], continuacoes: [{ descricao: 'AMAZON BR 10x(out-jul27)', valores: 7, origem: 'rótulo' }] });
     if (acao === 'lancamentos') {
       var k = d.ano * 100 + d.mes, itens = [];
       xp.filter(function (x) { return x.k === k; }).forEach(function (x) {
@@ -65,7 +99,8 @@
     if (acao === 'editarLancamento') return demora({ ok: true, alcance: d.destino === 'XP' ? 'todas as compras de ' + d.chave : 'só esta linha' });
     if (acao === 'lerSantander') return demora({ vencimento: { ano: 2026, mes: 12 }, itens: [
       { origem: 'SAN', data: '03/11/2026', descricao: 'IFD*RESTAURANTE A', parcela: '-', valor: 74.77 }, { origem: 'SAN', data: '10/11/2026', descricao: 'IFD*PIZZARIA B', parcela: '-', valor: 57.73 },
-      { origem: 'SAN', data: '12/11/2026', descricao: 'LOJA DE CAFE CAPSULAS', parcela: '01/02', valor: 113.95 }, { origem: 'SAN', data: '09/11/2026', descricao: 'JOALHERIA EXEMPLO', parcela: '01/02', valor: 160 }],
+      { origem: 'SAN', data: '12/11/2026', descricao: 'LOJA DE CAFE CAPSULAS', parcela: '01/02', valor: 113.95 }, { origem: 'SAN', data: '09/11/2026', descricao: 'JOALHERIA EXEMPLO', parcela: '01/02', valor: 160 },
+      { origem: 'SAN', data: '20/10/2026', descricao: 'CEA', parcela: '02/03', valor: 57.90 }, { origem: 'SAN', data: '29/10/2026', descricao: 'SHOPEE *LOJA', parcela: '02/02', valor: 40 }],
       ignorados: [{ descricao: 'PAGAMENTO DE FATURA', valor: -4000, motivo: 'pagamento/crédito' }, { descricao: 'ANUIDADE', valor: 13.75, motivo: 'anuidade' }],
       conferencia: { somaLida: 420.2, totalDaFatura: 420.2, ok: true } }, 1200);
     if (acao === 'lerExtrato') return demora({ mes: { ano: d.ano, mes: d.mes }, repetidosEntrePrints: 1, itens: [
@@ -88,7 +123,10 @@
         out.thuany = { itens: its.map(function (l, i) {
           var s = /^IFOOD/.test(l.descricao) ? { pessoa: 'Família', categoria: 'IFOOD', de: 'IFOOD NOVEMBRO' } : /cosm/i.test(l.descricao) ? { pessoa: 'Thuany', categoria: '', de: 'Loja de cosméticos' } : null;
           return { id: 't' + i, origem: l.origem, data: l.data, descricao: l.descricao, original: l.original || '', valor: l.valor, parcela: l.parcela || '-', grupo: l.grupo || null,
-            pessoa: s ? s.pessoa : '', categoria: s ? s.categoria : '', sugestaoDe: s ? s.de : null, duplicado: false };
+            pessoa: s ? s.pessoa : '', categoria: s ? s.categoria : '', sugestaoDe: s ? (s.de === 'encargo' ? 'encargo' : 'ultima') : null, duplicado: false,
+            situacao: l.descricao === 'CEA' ? 'prevista' : /SHOPEE/.test(l.descricao) ? 'semRegistro' : 'nova',
+            linhaPlanilha: l.descricao === 'CEA' ? { aba: 'Lançamentos26', linhaPlanilha: 231, descricaoPlanilha: 'C&A 3x(nov-jan27)', valorPlanilha: 57.88 } : null,
+            rotuloNovo: /SHOPEE/.test(l.descricao) ? 'SHOPEE *LOJA 2x(nov-dez)' : null };
         }), ignorados: [].concat(d.santander ? d.santander.ignorados : [], d.extrato ? d.extrato.ignorados : []), conferencia: d.santander ? d.santander.conferencia : null,
           repetidosEntrePrints: d.extrato ? d.extrato.repetidosEntrePrints : 0 };
       }
@@ -96,8 +134,9 @@
     }
     if (acao === 'lancarRevisao') {
       if (d.lembrar && d.lembrar.length) cfg.regrasAprendidas = cfg.regrasAprendidas.concat(d.lembrar);
+      var gravadas = d.xp.concat(d.thuany).map(function (i) { return i.chave; }); gravadas.forEach(function (k) { rasc.lancados[k] = 'L1'; });
       return demora({ xp: d.xp.length ? { aba: 'ANO26', aGravar: d.xp.length, duplicados: [], total: r2(d.xp.reduce(function (s, i) { return s + i.valor; }, 0)), dicionario: { pendentes: [] } } : null,
-        thuany: d.thuany.length ? { aba: 'Lançamentos26', aGravar: d.thuany.length, duplicados: [], totalFamilia: r2(d.thuany.filter(function (l) { return l.pessoa === 'Família'; }).reduce(function (s, i) { return s + i.valor; }, 0)), previa: d.thuany.map(function (l) { return { ficamParaAVirada: 0 }; }) } : null }, 900);
+        gravadas: gravadas, thuany: d.thuany.length ? { aba: 'Lançamentos26', aGravar: d.thuany.length, duplicados: [], totalFamilia: r2(d.thuany.filter(function (l) { return l.pessoa === 'Família'; }).reduce(function (s, i) { return s + i.valor; }, 0)), previa: d.thuany.map(function (l) { return { ficamParaAVirada: 0 }; }) } : null }, 900);
     }
     if (acao === 'fixosDoMes') return demora({ fixos: cfg.fixosCasa.map(function (f, i) { return Object.assign({ lancado: i < 2 }, f); }), luz: { pedir: cfg.luzPedirTodoMes, lancado: null, media12: 545.3 } });
     if (acao === 'lancarFixos') return demora({ aGravar: cfg.fixosCasa.length - 2 + (d.luz ? 1 : 0), duplicados: [{}, {}] });

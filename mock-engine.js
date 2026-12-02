@@ -328,7 +328,8 @@ function r2_(n) { return Math.round(n * 100) / 100; }
  * reg.thuany: [{descricao, pessoa:'Trindade'|'Meu'|'Mãe', categoria, valores:{k: valor}}]
  * cfg: lerConfig_() + {categoriasFamilia, investimentos:{'2026-12':2000}}
  */
-function calcularPainel_(reg, cfg, ano, mes) {
+function calcularPainel_(reg, cfg, ano, mes, opcoes) {
+  var etapa = (opcoes && opcoes.etapa) || 'completo';   // 'essencial' = só o que aparece ao abrir
   var K = chaveMes_(ano, mes);
   var fam = {}; (cfg.categoriasFamilia || CATEGORIAS_FAMILIA_PADRAO).forEach(function (c) { fam[norm_(c)] = c; });
   var alerta = cfg.alertaVariacao || 0.10;
@@ -491,7 +492,19 @@ function calcularPainel_(reg, cfg, ano, mes) {
     }).sort(function (x, y) { return y.valor - x.valor; });
   }
 
-  for (var a = 1; a <= 4; a++) {
+  // horizonte: até o último mês com parcela (mínimo 2, máximo 24)
+  var horizonte = 2;
+  reg.xp.forEach(function (x) {
+    var p = lerParcela_(x.parcela);
+    if (x.k === kBase && p && fam[norm_(x.categoria)]) horizonte = Math.max(horizonte, p.total - p.atual - distBase);
+  });
+  reg.thuany.forEach(function (t) {
+    if (t.pessoa !== 'Trindade') return;
+    Object.keys(t.valores).forEach(function (k) { k = +k; if (k > K) { var n = 0; for (var kk = K; kk < k; kk = somarMesChave_(kk, 1)) n++; horizonte = Math.max(horizonte, n); } });
+  });
+  horizonte = Math.min(horizonte, 24);
+  if (etapa === 'essencial') horizonte = 0;
+  for (var a = 1; a <= horizonte; a++) {
     var kf = somarMesChave_(K, a), parcelas = [];
     reg.xp.forEach(function (x) {     // parcelas da XP que ainda vão cair
       var p = lerParcela_(x.parcela), n = a + distBase;
@@ -530,7 +543,12 @@ function calcularPainel_(reg, cfg, ano, mes) {
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; }))
   };
 
+  if (etapa === 'essencial') {   // primeira resposta: sem compromissos, pessoais e subcategorias (vêm na segunda)
+    grupos = grupos.map(function (g) { return { nome: g.nome, valor: g.valor, media: g.media, variacao: g.variacao, porItem: g.porItem, subs: null }; });
+    pessoais = null; compromissos = null;
+  }
   return {
+    etapa: etapa,
     ref: { ano: ano, mes: mes, mesNome: MESES[mes - 1] },
     total: total, media12: media12, totalAnoPassado: totalAnoPassado,
     variacaoMedia: media12 ? (total - media12) / media12 : null,
@@ -544,16 +562,65 @@ function calcularPainel_(reg, cfg, ano, mes) {
 
 // ---------------------------------------------------------------- leitura
 
-/** Lê ANO{yy} e Lançamentos{yy} dos anos necessários e calcula. dados = { ano, mes } */
+/** dados = { ano, mes, etapa:'essencial'|'completo' } */
 function painel_(dados) {
-  var ano = Number(dados.ano), mes = Number(dados.mes);
+  var t0 = Date.now(), ano = Number(dados.ano), mes = Number(dados.mes);
   var cfg = lerConfig_();
-  cfg.categoriasFamilia = lerCategoriasFamilia_();
-  var anos = [ano - 2, ano - 1, ano];   // 2 anos para trás: média de 12 meses e sazonais
-  var reg = { xp: lerRegistrosXP_(anos), thuany: lerRegistrosThuany_(anos) };
-  var p = calcularPainel_(reg, cfg, ano, mes);
+  var r = obterRegistros_([ano - 2, ano - 1, ano]);   // 2 anos para trás: média de 12 meses e sazonais
+  cfg.categoriasFamilia = r.familia;
+  var t1 = Date.now();
+  var p = calcularPainel_(r.reg, cfg, ano, mes, { etapa: dados.etapa || 'completo' });
   p.situacao = situacaoDoMes_(ano, mes, cfg);
+  p.repasseFeito = (cfg.repasses || {})[ano + '-' + (mes < 10 ? '0' : '') + mes] || null;
+  p.tempos = Object.assign({}, r.tempos, { calcular: Date.now() - t1, total: Date.now() - t0 });
   return p;
+}
+
+// ---------------------------------------------------------------- memória (cache) das planilhas
+// As linhas lidas ficam guardadas 15 minutos no Apps Script. Toda gravação feita pelo app apaga a memória.
+var CACHE_SEGUNDOS = 900, CACHE_PEDACO = 90000;
+
+function obterRegistros_(anos) {
+  var tempos = { cache: true }, t = Date.now();
+  var chave = 'reg:' + anos.join(',') + ':' + versaoCache_();
+  var guardado = lerCacheGrande_(chave);
+  if (guardado) { tempos.lerMemoria = Date.now() - t; return { reg: guardado.reg, familia: guardado.familia, tempos: tempos }; }
+  tempos.cache = false;
+  var reg = { xp: lerRegistrosXP_(anos), thuany: null };
+  tempos.lerXP = Date.now() - t; t = Date.now();
+  reg.thuany = lerRegistrosThuany_(anos);
+  tempos.lerThuany = Date.now() - t; t = Date.now();
+  var familia = lerCategoriasFamilia_();
+  gravarCacheGrande_(chave, { reg: reg, familia: familia });
+  tempos.guardarMemoria = Date.now() - t;
+  return { reg: reg, familia: familia, tempos: tempos };
+}
+
+/** Trocar a versão invalida toda a memória de uma vez (as chaves antigas expiram sozinhas). */
+function versaoCache_() {
+  var c = CacheService.getScriptCache(), v = c.get('reg:versao');
+  if (!v) { v = String(Date.now()); c.put('reg:versao', v, 21600); }
+  return v;
+}
+function invalidarCache_() { try { CacheService.getScriptCache().put('reg:versao', String(Date.now()), 21600); } catch (e) { } }
+
+function gravarCacheGrande_(chave, obj) {
+  try {
+    var txt = JSON.stringify(obj), partes = {}, n = Math.ceil(txt.length / CACHE_PEDACO);
+    for (var i = 0; i < n; i++) partes[chave + ':' + i] = txt.substr(i * CACHE_PEDACO, CACHE_PEDACO);
+    partes[chave + ':n'] = String(n);
+    CacheService.getScriptCache().putAll(partes, CACHE_SEGUNDOS);
+  } catch (e) { /* sem memória: o app só fica mais lento, não errado */ }
+}
+function lerCacheGrande_(chave) {
+  try {
+    var c = CacheService.getScriptCache(), n = Number(c.get(chave + ':n') || 0);
+    if (!n) return null;
+    var ks = []; for (var i = 0; i < n; i++) ks.push(chave + ':' + i);
+    var got = c.getAll(ks), txt = '';
+    for (var j = 0; j < n; j++) { if (got[ks[j]] == null) return null; txt += got[ks[j]]; }
+    return JSON.parse(txt);
+  } catch (e) { return null; }
 }
 
 /**
@@ -573,6 +640,12 @@ function situacaoDoMes_(ano, mes, cfg) {
     });
   });
   return s;
+}
+
+/** Só a lista oficial (Val_Unicos E2:E…), sem ler o dicionário inteiro. */
+function lerCategoriasOficiais_() {
+  return planilhaOrcamento_().getSheetByName(ABA_DICIONARIO).getRange('E2:E60').getValues()
+    .map(function (l) { return String(l[0]).trim(); }).filter(String);
 }
 
 function lerCategoriasFamilia_() {
@@ -605,12 +678,13 @@ function lerRegistrosThuany_(anos) {
   anos.forEach(function (a) {
     var t = tabs[nomesDoAno_(a).tabelaThuany]; if (!t) return;
     var L = linhasDeDados_(t); if (!L.qtd) return;
-    var sh = ss.getSheetByName(t.aba), larg = t.c1 - t.c0;
+    var sh = ss.getSheetByName(t.aba), larg = t.c1 - t.c0, proximaExiste = !!tabs[nomesDoAno_(a + 1).tabelaThuany];
     var cab = sh.getRange(t.r0 + 1, 1, 1, larg).getValues()[0];
     var colMes = {};   // índice da coluna -> chaveMes
     cab.forEach(function (h, c) {
       var m = String(h).trim().toUpperCase().match(/^([A-Z]{3})(\d{2})?$/);
       if (!m) return; var idx = MESES_ABREV.indexOf(m[1]); if (idx < 0) return;
+      if (m[2] && proximaExiste) return;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
       colMes[c] = chaveMes_(m[2] ? 2000 + (+m[2]) : a, idx + 1);
     });
     sh.getRange(L.primeira, 1, L.qtd, larg).getValues().forEach(function (l) {
@@ -632,10 +706,11 @@ function lerRegistrosThuany_(anos) {
  */
 function inicio_(dados, email) {
   var cfg = lerConfig_();
-  cfg.categoriasFamilia = lerCategoriasFamilia_();
   var hoje = new Date(), anoHoje = hoje.getFullYear();
+  var t0 = Date.now();
   var anos = [anoHoje - 2, anoHoje - 1, anoHoje];
-  var reg = { xp: lerRegistrosXP_(anos), thuany: lerRegistrosThuany_(anos) };
+  var lido = obterRegistros_(anos), reg = lido.reg;
+  cfg.categoriasFamilia = lido.familia;
   var meses = {}; reg.xp.forEach(function (x) { meses[x.k] = 1; });
   var lista = Object.keys(meses).map(Number).sort(function (a, b) { return a - b; });
   var ultimo = lista.length ? lista[lista.length - 1] : chaveMes_(anoHoje, hoje.getMonth() + 1);
@@ -645,12 +720,15 @@ function inicio_(dados, email) {
   lista.sort(function (a, b) { return a - b; });
   var ref = dados && dados.ano ? chaveMes_(Number(dados.ano), Number(dados.mes)) : ultimo;
   var proximo = somarMesChave_(ultimo, 1);
-  var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes);
+  var t1 = Date.now();
+  var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes, { etapa: 'essencial' });
   painel.situacao = situacaoDoMes_(deChave_(ref).ano, deChave_(ref).mes, cfg);
+  painel.repasseFeito = (cfg.repasses || {})[deChave_(ref).ano + '-' + (deChave_(ref).mes < 10 ? '0' : '') + deChave_(ref).mes] || null;
+  painel.tempos = Object.assign({}, lido.tempos, { calcular: Date.now() - t1, total: Date.now() - t0 });
   return {
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
     config: cfg,
-    categorias: lerDicionario_(planilhaOrcamento_()).categorias,
+    categorias: lerCategoriasOficiais_(),
     meses: lista.map(deChave_),
     ultimoLancado: deChave_(ultimo),
     proximoAEnviar: deChave_(proximo),

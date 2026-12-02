@@ -256,3 +256,20 @@ select { appearance: auto; }
 .rev-item.pendente select { border-color: var(--alta); border-width: 2px; }
 .rev-item.pendente .lin1 b::after { content: ' · escolha a categoria'; color: var(--alta); font-weight: 700; font-size: 12px; }
 .botao.pend { background: var(--alta); color: #FFFFFF; }
+.rev-item.pendente.sem-pessoa .lin1 b::after { content: ' · escolha de quem é'; }
+
+/* resultado da leitura */
+.leitura-fonte { margin-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.tabela-leitura { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.tabela-leitura th { text-align: left; font-weight: 600; color: var(--suave); padding: 4px 4px; border-bottom: 1px solid var(--linha); }
+.tabela-leitura td { padding: 5px 4px; border-bottom: 1px solid var(--linha); overflow-wrap: anywhere; vertical-align: top; }
+.tabela-leitura th:nth-child(1), .tabela-leitura td:nth-child(1) { width: 46px; }
+.tabela-leitura th:nth-child(3), .tabela-leitura td:nth-child(3) { width: 48px; text-align: center; }
+.tabela-leitura th:last-child, .tabela-leitura td:last-child { width: 70px; text-align: right; }
+.tabela-leitura tr.fora td { text-decoration: line-through; color: var(--suave); }
+.tabela-leitura tr.fora td small { text-decoration: none; }
+.tabela-leitura tfoot td { font-weight: 700; border-bottom: 0; }
+.tabela-leitura tbody tr:nth-child(even) td { background: var(--bg); }
+.envio.lido { border-style: solid; }
+.arq.ok { color: var(--baixa); }
+.barra-fixa { display: flex; flex-direction: column; gap: 8px; }

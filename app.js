@@ -73,7 +73,10 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 
 // ------------------------------------------------------------------ API
 
+var ACOES_QUE_GRAVAM = { lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
+  parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1 };
 function api(acao, dados) {
+  if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) limparCachePainel();
   if (MOCK) return window.MockAPI(acao, dados || {});
   return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }) })
     .then(function (r) { if (!r.ok) throw new Error('Servidor respondeu ' + r.status); return r.json(); })
@@ -125,15 +128,47 @@ function renderLogin(msg) {
     (msg ? '<div class="erro-box">' + esc(msg) + '</div>' : '') + '</div>';
 }
 
+// Painel em etapas: 1) o essencial do mês; 2) compromissos, subcategorias e abas pessoais; 3) os 3 meses anteriores, guardados
+// para trocar de mês na hora. Qualquer gravação feita pelo app apaga essa memória (nada de número velho).
+var CACHE_PAINEL = {}, PREFETCH_ATIVO = 0;
+function chaveRef(r) { return r.ano + '-' + r.mes; }
+function limparCachePainel() { CACHE_PAINEL = {}; PREFETCH_ATIVO++; }
+function guardarPainel(p) { if (p && p.etapa === 'completo') CACHE_PAINEL[chaveRef(p.ref)] = p; }
+function anotarTempos(p, nome) { if (p && p.tempos) { S.tempos = S.tempos || []; S.tempos.unshift(Object.assign({ quando: new Date().toLocaleTimeString('pt-BR'), o: nome + ' ' + mesCurto(p.ref) }, p.tempos)); S.tempos = S.tempos.slice(0, 8); } }
+
+function completarPainel(ref) {
+  var t0 = Date.now();
+  return api('painel', { ano: ref.ano, mes: ref.mes, etapa: 'completo' }).then(function (p) {
+    p.tempos = Object.assign({}, p.tempos, { tela: Date.now() - t0 });
+    anotarTempos(p, 'completo'); guardarPainel(p);
+    if (S.painel && igual(S.painel.ref, ref)) { S.painel = p; render(); }
+    return p;
+  });
+}
+function prefetchAnteriores(ref) {
+  var geracao = PREFETCH_ATIVO, k = 1;
+  (function proximo() {
+    if (geracao !== PREFETCH_ATIVO || k > 3) return;
+    var r = somarMes(ref, -k); k++;
+    if (CACHE_PAINEL[chaveRef(r)]) return proximo();
+    api('painel', { ano: r.ano, mes: r.mes, etapa: 'completo' }).then(function (p) { if (geracao === PREFETCH_ATIVO) guardarPainel(p); proximo(); }, function () { });
+  })();
+}
+
 function carregarInicio(ref) {
   S.ocupado = 'Abrindo as planilhas…'; render();
+  var t0 = Date.now();
+  limparCachePainel();
   return api('inicio', ref || {}).then(function (r) {
     S.ocupado = null;
     S.usuario = r.usuario; S.config = r.config; S.categorias = r.categorias; S.meses = r.meses;
+    r.painel.tempos = Object.assign({}, r.painel.tempos, { tela: Date.now() - t0 });
+    anotarTempos(r.painel, 'abrir');
     S.painel = r.painel; S.ref = r.painel.ref; S.ultimo = r.ultimoLancado; S.proximo = r.proximoAEnviar;
     if (!S.envioRef) S.envioRef = r.proximoAEnviar;
     S.lanc = null; S.fixos = null;
     render();
+    completarPainel(S.ref).then(function () { prefetchAnteriores(S.ref); }, function () { });
   }).catch(function (e) {
     S.ocupado = null;
     if (e.codigo === 'SEM_PERMISSAO' || e.codigo === 'LOGIN_INVALIDO') { gravarLocal('token', null); renderLogin(e.message); return; }
@@ -142,8 +177,14 @@ function carregarInicio(ref) {
 }
 
 function trocarMesPainel(ano, mes) {
-  comCarga('Calculando ' + MESES[mes - 1].toLowerCase() + '…', api('painel', { ano: ano, mes: mes })).then(function (p) {
-    S.painel = p; S.ref = p.ref; S.abertos = {}; S.compSel = 0; S.lanc = null; render();
+  var ref = { ano: ano, mes: mes }, c = CACHE_PAINEL[chaveRef(ref)];
+  S.abertos = {}; S.compSel = 0; S.lanc = null;
+  if (c) { S.painel = c; S.ref = c.ref; render(); prefetchAnteriores(ref); return; }
+  var t0 = Date.now();
+  comCarga('Calculando ' + MESES[mes - 1].toLowerCase() + '…', api('painel', { ano: ano, mes: mes, etapa: 'essencial' })).then(function (p) {
+    p.tempos = Object.assign({}, p.tempos, { tela: Date.now() - t0 }); anotarTempos(p, 'essencial');
+    S.painel = p; S.ref = p.ref; render();
+    completarPainel(ref).then(function () { prefetchAnteriores(ref); }, function () { });
   });
 }
 
@@ -185,6 +226,7 @@ function telaPainel() {
   }).join('') + '</div>';
   if (S.ocupado) return h + caixaCarga();
   h += situacaoArquivos(p) + caixaErro();
+  if ((S.visao === 'trindade' || S.visao === 'thuany') && !p.pessoais) return h + '<div class="carregando"><div class="roda"></div>carregando…</div>';
   if (S.visao === 'trindade') return h + pessoalTrindade(p);
   if (S.visao === 'thuany') return h + pessoalThuany(p);
   return h + kpis(p) + '<div class="grade"><div>' + oQueMudou(p) + categorias(p) + '</div><div>' + repasse(p) + compromissos(p) + '</div></div>';
@@ -251,7 +293,8 @@ function categorias(p) {
       '<span class="trilho"><i style="width:' + Math.round(g.valor / maior * 100) + '%"></i></span>' +
       '<span class="num">' + num(g.valor, 0) + '</span><span class="med">' + num(g.media, 0) + '</span>' +
       '<span class="dif ' + (mesAberto(p) ? '' : corVar(dif)) + '">' + (mesAberto(p) ? '—' : pct(dif)) + '</span></button>';
-    if (aberto) {
+    if (aberto && !g.subs) h += '<div class="subs"><span class="suave" style="font-size:12px">carregando…</span></div>';
+    if (aberto && g.subs) {
       var ms = Math.max.apply(null, g.subs.map(function (s) { return s.valor; }).concat([1]));
       h += '<div class="subs">' + g.subs.map(function (s) {
         return '<div class="s"><span class="nome" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(s.nome) + '</span>' +
@@ -276,12 +319,17 @@ function repasse(p) {
     lv('Diferença ÷ 2', brl((r.familiaXP - r.familiaSantander) / 2)) + lv('Pessoal Thuany no XP', '+' + NB + brl(r.pessoalThuanyXP)) +
     '<div style="border-top:1px solid var(--linha);padding-top:10px" class="linha-valor"><span>Repasse inicial' + (r.inicial < 0 ? ' <span class="alta">(Trindade → Thuany)</span>' : '') + '</span><span class="' + si.classe + '" style="font-size:17px;font-weight:700">' + brl(Math.abs(r.inicial)) + '</span></div>' +
     '<div class="linha-valor"><span>Abatimento · investimento <a href="#" data-a="editarInvest" style="font-size:12px">alterar</a></span><span>−' + NB + brl(r.investimento) + '</span></div>' +
-    '<div class="total-repasse"><span class="' + sf.classe + '" style="font-size:13px;font-weight:' + (sf.forte ? 800 : 600) + ';white-space:nowrap">' + sf.rotulo + '</span><b class="' + sf.classe + '">' + brl(Math.abs(r.final)) + '</b></div></div>';
+    '<div class="total-repasse"><span class="' + sf.classe + '" style="font-size:13px;font-weight:' + (sf.forte ? 800 : 600) + ';white-space:nowrap">' + sf.rotulo + '</span><b class="' + sf.classe + '">' + brl(Math.abs(r.final)) + '</b></div>' +
+    (p.repasseFeito ? '<div class="linha-valor"><span class="ok">✓ Repasse feito' + (p.repasseFeito.data ? ' em ' + esc(p.repasseFeito.data) : '') + '</span><span>' + brl(p.repasseFeito.valor) + ' · <a href="#" data-a="registrarRepasse">alterar</a></span></div>' +
+      (Math.abs(p.repasseFeito.valor - Math.abs(r.final)) >= 0.01 ? '<div class="aviso">O valor feito difere do calculado em ' + brl(Math.abs(p.repasseFeito.valor - Math.abs(r.final))) + '.</div>' : '')
+      : '<button class="botao sec peq" data-a="registrarRepasse">Registrar repasse feito</button>') + '</div>';
 }
 
 function compromissos(p) {
   // Barra = o que já é certo (parcelas + fixos) + sazonal conhecido; linha tracejada = média de 12 meses; folga = média − comprometido.
-  var c = p.compromissos; if (!c || !c.length) return '';
+  var c = p.compromissos;
+  if (c == null) return '<div class="card">' + cab('Compromissos dos próximos meses', 'já comprometido × média 12m') + '<div class="carregando" style="padding:20px 0"><div class="roda"></div>carregando…</div></div>';
+  if (!c.length) return '';
   var media = c[0].media || 0;
   var maior = Math.max.apply(null, c.map(function (m) { return m.comprometido; }).concat([media, 1]));
   var H = 128, sel = c[S.compSel] || c[0];
@@ -365,6 +413,7 @@ function telaLancamentos() {
     return true;
   });
   h += '<div class="linha-valor"><span>' + itens.length + ' lançamentos · toque para ver detalhes</span><b>' + brl(soma(itens)) + '</b></div>';
+  h += '<button class="botao sec peq" style="align-self:flex-start" data-a="desfazer">↶ Desfazer último lançamento</button>';
   var blocos = {}, ordem = [];
   itens.forEach(function (i) {
     var dia = i.subitens && i.subitens.length > 1 ? 'Agrupados do mês' : (i.data || (i.subitens && i.subitens[0] && i.subitens[0].data) || 'Planilha da Thuany');
@@ -432,26 +481,40 @@ function salvarEdicao(campo) {
 function telaEnviar() {
   var r = S.envioRef || S.proximo, e = S.envio, debMes = somarMes(r, -1);
   var h = topo('Enviar', nomeMes(r), seletorMes('mesEnvio', r, [S.proximo]));
+  if (!S.rascSit || !igual(S.rascSit.ref, r)) {
+    if (!S.ocupado) setTimeout(function () { comCarga('Conferindo o que já foi lido…', api('situacaoRascunho', { ano: r.ano, mes: r.mes })).then(function (x) { x.ref = r; S.rascSit = x; render(); }, function () { }); }, 0);
+    return h + '<div class="carregando"><div class="roda"></div>Conferindo o que já foi lido…</div>';
+  }
   if (S.ocupado) return h + caixaCarga();
   h += caixaErro();
+  var sit = S.rascSit.fontes;
   h += '<div style="font-size:13px" class="suave">Mês de referência <b style="color:var(--texto)">' + MESES[r.mes - 1].toLowerCase() + '/' + r.ano + '</b>: faturas que vencem em ' + MESES[r.mes - 1].toLowerCase() +
-    ' e débitos feitos em <b style="color:var(--texto)">' + MESES[debMes.mes - 1].toLowerCase() + '</b>.</div>';
-  var caixa = function (id, cor, corT, ico, tit, sub, arq, info, aceita, multi) {
-    return '<label class="envio" style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small></span><span class="meio"><b>' + tit + '</b><small>' + sub + '</small>' +
-      (arq ? '<span class="arq">' + esc(arq) + '</span><small>' + esc(info || '') + '</small>' : '<small style="color:var(--marca);font-weight:600">Toque para escolher</small>') + '</span>' +
-      (arq ? '<button class="ajuste x" data-a="limparArq" data-v="' + id + '" aria-label="Tirar arquivo">×</button>' : '') +
+    ' e débitos feitos em <b style="color:var(--texto)">' + MESES[debMes.mes - 1].toLowerCase() + '</b>. Cada arquivo é lido uma vez e fica salvo; a revisão continua de onde parou.</div>';
+  var caixa = function (id, fonte, cor, corT, ico, tit, sub, escolhido, aceita, multi) {
+    var lido = sit[fonte];
+    var linha3 = escolhido ? '<span class="arq">' + esc(escolhido) + '</span><small style="color:var(--marca);font-weight:600">' + (lido ? 'será lido no lugar da leitura salva' : 'pronto para ler') + '</small>'
+      : lido ? '<span class="arq ok">✓ lido ' + esc(quandoCurto(lido.quando)) + '</span><small>' + esc(lido.resumo || '') + ' · toque para trocar o arquivo</small>'
+      : '<small style="color:var(--marca);font-weight:600">Toque para escolher</small>';
+    return '<label class="envio' + (lido && !escolhido ? ' lido' : '') + '" style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small></span><span class="meio"><b>' + tit + '</b><small>' + sub + '</small>' + linha3 + '</span>' +
+      (escolhido ? '<button class="ajuste x" data-a="limparArq" data-v="' + id + '" aria-label="Tirar arquivo">×</button>' : '') +
       '<input type="file" class="oculto" data-c="arquivo" data-v="' + id + '" accept="' + aceita + '"' + (multi ? ' multiple' : '') + '></label>';
   };
-  h += caixa('csv', '#FBC105', '#000000', 'XP', 'Fatura XP · família', 'CSV exportado do app XP', e.csv && e.csv.nome, e.csv && e.csv.info, '.csv,text/csv');
-  h += caixa('pdf', '#B90020', '#FFFFFF', 'SAN', 'Fatura Santander · Thuany', 'PDF da fatura', e.pdf && e.pdf.nome, e.pdf && e.pdf.info, 'application/pdf');
-  h += caixa('prints', '#B90020', '#FFFFFF', 'DÉB', 'Débitos e Pix · Thuany', 'Prints do extrato da conta corrente', e.prints.length ? e.prints.length + (e.prints.length > 1 ? ' prints' : ' print') : '',
-    e.prints.length ? MESES[debMes.mes - 1].toLowerCase() + ' · lidos ao revisar' : '', 'image/*', true);
+  h += caixa('csv', 'XP', '#FBC105', '#000000', 'XP', 'Fatura XP · família', 'CSV exportado do app XP', e.csv && e.csv.nome, '.csv,text/csv');
+  h += caixa('pdf', 'SAN', '#B90020', '#FFFFFF', 'SAN', 'Fatura Santander · Thuany', 'PDF da fatura', e.pdf && e.pdf.nome, 'application/pdf');
+  h += caixa('prints', 'DEB', '#B90020', '#FFFFFF', 'DÉB', 'Débitos e Pix · Thuany', 'Prints do extrato · ' + MESES[debMes.mes - 1].toLowerCase(), e.prints.length ? e.prints.length + (e.prints.length > 1 ? ' prints' : ' print') : '', 'image/*', true);
   h += '<div class="envio desligado" style="--cor:#693BAA"><span class="ico">' + iconeArquivo('doc') + '<small>NU</small></span><span class="meio"><b>Fatura Nubank · Trindade</b><small>CSV ou PDF</small><small>em breve</small></span></div>';
-  var tem = e.csv || e.pdf || e.prints.length;
-  h += '<button class="botao" data-a="lerRevisar"' + (tem ? '' : ' disabled') + '>Ler e revisar</button>';
+  var escolhidos = (e.csv ? 1 : 0) + (e.pdf ? 1 : 0) + (e.prints.length ? 1 : 0);
+  var lidos = ['XP', 'SAN', 'DEB'].filter(function (f) { return sit[f]; }).length;
+  if (escolhidos) h += '<button class="botao" data-a="lerFontes">Ler ' + (escolhidos > 1 ? 'os ' + escolhidos + ' arquivos' : 'o arquivo') + '</button>';
+  if (lidos) h += '<button class="botao' + (escolhidos ? ' sec' : '') + '" data-a="abrirRevisao">Revisar' + (S.rascSit.lancados ? ' · ' + S.rascSit.lancados + ' já lançados' : '') + '</button>' +
+    (S.rascSit.salvoEm ? '<span class="suave" style="font-size:12px;text-align:center">Rascunho salvo ' + esc(quandoCurto(S.rascSit.salvoEm)) + '</span>' : '');
   h += '<div class="card" style="gap:0"><div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Lançamento manual</b><small>Dinheiro, outro cartão</small></div><span class="suave">›</span></div>' +
     '<div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Luz e contas fixas</b><small>Condomínio, internet, gás…</small></div><span class="suave">›</span></div></div>';
   return h;
+}
+function quandoCurto(iso) {
+  if (!iso) return ''; var d = new Date(iso); if (isNaN(d)) return String(iso);
+  return 'em ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + ' às ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
 function iconeArquivo(tipo) {   // documento (CSV/PDF) ou foto (prints), como no layout aprovado
@@ -507,22 +570,91 @@ function aoEscolherArquivo(el) {
   }
 }
 
-function lerRevisar() {
-  var r = S.envioRef, e = S.envio, deb = somarMes(r, -1), san = null, ext = null;
-  var passos = Promise.resolve();
-  if (e.pdf) passos = passos.then(function () { return comCarga('Lendo a fatura do Santander… (pode levar até 1 minuto)', api('lerSantander', { base64: e.pdf.base64, nome: e.pdf.nome })).then(function (x) { san = x; }); });
-  if (e.prints.length) passos = passos.then(function () { return comCarga('Lendo ' + e.prints.length + ' print(s) do extrato…', api('lerExtrato', { imagens: e.prints, ano: deb.ano, mes: deb.mes })).then(function (x) { ext = x; }); });
-  passos.then(function () {
-    if (san && (san.vencimento.ano !== r.ano || san.vencimento.mes !== r.mes))
-      toast('Atenção: o PDF vence em ' + nomeMes(san.vencimento) + ', diferente do mês escolhido.');
-    return comCarga('Conferindo duplicados e sugerindo categorias…', api('prepararRevisao', { ano: r.ano, mes: r.mes, csvXP: e.csv && e.csv.texto, nomeCSV: e.csv && e.csv.nome, santander: san, extrato: ext }));
-  }).then(function (rev) {
+// Lê cada fonte escolhida (uma chamada por fonte; a leitura fica salva no rascunho do mês).
+function lerFontes() {
+  var r = S.envioRef, e = S.envio, passos = Promise.resolve(), sit = S.rascSit.fontes;
+  var trocar = [e.csv && sit.XP ? 'XP' : null, e.pdf && sit.SAN ? 'Santander' : null, e.prints.length && sit.DEB ? 'débitos' : null].filter(Boolean);
+  if (trocar.length && !confirm('Já existe leitura salva de ' + trocar.join(', ') + '. Ler de novo substitui só essa(s) fonte(s); as escolhas de itens que continuarem iguais são mantidas. Continuar?')) return;
+  var ler = function (fonte, msg, dados) {
+    passos = passos.then(function () { return comCarga(msg, api('lerFonte', Object.assign({ ano: r.ano, mes: r.mes, fonte: fonte }, dados))).then(function (x) { x.ref = r; S.rascSit = x; }); });
+  };
+  if (e.csv) ler('XP', 'Lendo o CSV da XP…', { csv: e.csv.texto, nome: e.csv.nome });
+  if (e.pdf) ler('SAN', 'Lendo a fatura do Santander… (pode levar até 1 minuto)', { base64: e.pdf.base64, nome: e.pdf.nome });
+  if (e.prints.length) ler('DEB', 'Lendo ' + e.prints.length + ' print(s) do extrato…', { imagens: e.prints, nome: e.prints.length + ' prints' });
+  passos.then(function () { S.envio = { csv: null, pdf: null, prints: [] }; toast('Leitura salva. Agora é só revisar.'); render(); }, function () { render(); });
+}
+
+function abrirRevisao(manterPosicao) {
+  var r = S.envioRef, y = window.scrollY;
+  return comCarga('Montando a revisão…', api('abrirRevisao', { ano: r.ano, mes: r.mes })).then(function (rev) {
     if (rev.categorias) S.categorias = rev.categorias;
-    rev.mostrarProntos = false;
-    if (rev.xp) rev.xp.itens.forEach(function (i) { i.decisao = i.duplicado ? 'remover' : 'lancar'; });
-    if (rev.thuany) rev.thuany.itens.forEach(function (i) { i.decisao = i.duplicado ? 'remover' : 'lancar'; i.lembrar = false; });
-    S.rev = rev; S.aba = 'revisao'; render(); window.scrollTo(0, 0);
+    rev.mostrarProntos = false; rev.lancados = [];
+    var separar = function (lista) {
+      return lista.filter(function (i) {
+        if (i.decisao == null) i.decisao = (i.duplicado || i.situacao === 'prevista') ? 'remover' : 'lancar';
+        if (i.lancado) { rev.lancados.push(i); return false; }
+        return true;
+      });
+    };
+    if (rev.xp) rev.xp.itens = separar(rev.xp.itens);
+    if (rev.thuany) { rev.thuany.itens.forEach(function (i) { if (i.lembrar == null) i.lembrar = false; }); rev.thuany.itens = separar(rev.thuany.itens); }
+    S.rev = rev; S.revSujo = {}; S.resultado = null;
+    if (S.aba === 'enviar' || S.aba === 'revisao') S.aba = 'revisao';   // não arrasta quem já foi para outra tela
+    render();
+    window.scrollTo(0, manterPosicao ? y : 0);
   }).catch(function () { });
+}
+
+// rascunho: cada escolha é salva sozinha alguns segundos depois
+var TIMER_RASC = null;
+function mudouItem(i) {
+  if (!i || !i.chave) return;
+  S.revSujo = S.revSujo || {};
+  S.revSujo[i.chave] = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar };
+  S.revSalvando = 'pendente';
+  clearTimeout(TIMER_RASC); TIMER_RASC = setTimeout(salvarRascunho, 1500);
+}
+function salvarRascunho() {
+  clearTimeout(TIMER_RASC);
+  var d = S.revSujo || {}, r = S.rev;
+  if (!r || !Object.keys(d).length) return Promise.resolve();
+  S.revSujo = {}; S.revSalvando = 'salvando'; atualizarSelo();
+  return api('salvarDecisoes', { ano: r.ano, mes: r.mes, decisoes: d }).then(function (x) {
+    S.revSalvando = null; r.salvoEm = x.salvoEm; atualizarSelo();
+  }, function (e) { Object.keys(d).forEach(function (k) { if (!S.revSujo[k]) S.revSujo[k] = d[k]; }); S.revSalvando = 'erro'; atualizarSelo(); toast('Rascunho não salvou: ' + e.message); });
+}
+function seloRascunho() {
+  var r = S.rev, t = S.revSalvando === 'salvando' ? 'salvando…' : S.revSalvando === 'pendente' ? 'alterações por salvar' : S.revSalvando === 'erro' ? '⚠ não salvou' : (r.salvoEm ? 'rascunho salvo ' + quandoCurto(r.salvoEm) : '');
+  return '<span id="selo-rasc" class="suave" style="font-size:12px">' + esc(t) + '</span>';
+}
+function atualizarSelo() { var el = document.getElementById('selo-rasc'); if (el) el.outerHTML = seloRascunho(); }
+window.addEventListener('beforeunload', function (e) { if (S.revSujo && Object.keys(S.revSujo).length) { salvarRascunho(); e.preventDefault(); e.returnValue = ''; } });
+
+// "Resultado da Leitura": tudo como está em cada fatura/print, na ordem, para conferir linha a linha
+function resultadoLeitura() {
+  var L = S.rev.leitura || {}, aberto = S.rev.mostrarLeitura;
+  var h = '<div class="card" style="gap:0"><button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarLeitura"><div class="meio"><b>' +
+    (aberto ? '▾ ' : '▸ ') + 'Resultado da Leitura</b><small>o que foi lido de cada arquivo, como está na fatura</small></div></button>';
+  if (!aberto) return h + '</div>';
+  var tabela = function (sigla, titulo, info, linhas) {
+    var tot = 0;
+    var corpo = linhas.map(function (l) {
+      if (!l.fora) tot += l.valor;
+      return '<tr class="' + (l.fora ? 'fora' : '') + '"><td>' + esc(String(l.data || '').slice(0, 5)) + '</td><td>' + esc(l.desc) + (l.motivo ? ' <small>(' + esc(l.motivo) + ')</small>' : '') + '</td><td>' + esc(l.parcela || '') + '</td><td class="v">' + num(l.valor, 2) + '</td></tr>';
+    }).join('');
+    return '<div class="leitura-fonte"><div class="sec-comp" style="border-top:0">' + selo(sigla) + ' <span style="flex:1;margin-left:6px">' + titulo + '</span><span>' + linhas.length + ' linhas</span></div>' +
+      (info ? '<div class="suave" style="font-size:12px">' + info + '</div>' : '') +
+      '<table class="tabela-leitura"><thead><tr><th>Data</th><th>Descrição</th><th>Parcela</th><th>R$</th></tr></thead><tbody>' + corpo +
+      '</tbody><tfoot><tr><td></td><td>Total considerado</td><td></td><td class="v">' + num(tot, 2) + '</td></tr></tfoot></table></div>';
+  };
+  if (L.XP) h += tabela('XP', 'Fatura XP · ' + esc(L.XP.arquivo || ''), 'lido ' + esc(quandoCurto(L.XP.quando)),
+    L.XP.linhas.map(function (l) { return { data: l.data, desc: l.estabelecimento, parcela: l.parcela === '-' ? '' : l.parcela, valor: l.valor, fora: !(l.valor > 0), motivo: l.valor > 0 ? '' : 'pagamento/estorno' }; }));
+  if (L.SAN) h += tabela('SAN', 'Fatura Santander · ' + esc(L.SAN.arquivo || ''), 'lido ' + esc(quandoCurto(L.SAN.quando)) + (L.SAN.conferencia ? ' · ' + (L.SAN.conferencia.ok ? '✓ soma ' + num(L.SAN.conferencia.somaLida, 2) + ' = total da fatura' : '⚠ soma ' + num(L.SAN.conferencia.somaLida, 2) + ' ≠ fatura ' + num(L.SAN.conferencia.totalDaFatura, 2)) : ''),
+    (L.SAN.tabela || []).map(function (l) { var pag = l.secao === 'PAGAMENTOS_E_CREDITOS'; return { data: l.data, desc: (l.cartao ? '[' + l.cartao + '] ' : '') + l.descricao, parcela: l.parcela, valor: l.valor, fora: pag, motivo: pag ? 'pagamento/crédito' : '' }; }));
+  if (L.DEB) h += tabela('DEB', 'Extrato · ' + esc(L.DEB.arquivo || ''), 'lido ' + esc(quandoCurto(L.DEB.quando)),
+    (L.DEB.tabela || []).map(function (l) { return { data: l.data, desc: l.tipo + (l.descricao ? ' · ' + l.descricao : '') + ' (print ' + l.imagem + ')', parcela: '', valor: l.valor, fora: l.entrada, motivo: l.entrada ? 'entrada' : '' }; }));
+  h += '<div class="leitura-fonte"><div class="sec-comp" style="border-top:0;opacity:.5">' + selo('NU') + ' <span style="flex:1;margin-left:6px">Nubank</span><span>em breve</span></div></div>';
+  return h + '</div>';
 }
 
 // ------------------------------------------------------------------ revisão
@@ -543,12 +675,16 @@ function aLancar() {
 }
 function telaRevisao() {
   var r = S.rev;
-  var h = topo('Revisão', nomeMes(r), '<button class="chip" data-a="aba" data-v="enviar">‹ Voltar</button>');
+  var h = topo('Revisão', nomeMes(r), '<button class="chip" data-a="sairRevisao">‹ Voltar</button>');
   if (S.ocupado) return h + caixaCarga();
   if (S.resultado) return h + telaResultado();
-  h += caixaErro();
+  h += caixaErro() + seloRascunho() + resultadoLeitura();
+  if (r.lancados && r.lancados.length) h += '<div class="card" style="gap:0"><button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarLancados"><div class="meio"><b>' +
+    (r.mostrarLancados ? '▾ ' : '▸ ') + '✓ ' + r.lancados.length + ' já lançados</b><small>para tirar, use "Desfazer último lançamento" em Lançamentos</small></div><span class="valor">' + brl(soma(r.lancados)) + '</span></button>' +
+    (r.mostrarLancados ? r.lancados.map(function (i) { return '<div class="item">' + selo(i.origem || 'XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento || i.descricao) + '</b><small>' + esc(i.pessoa || '') + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '') + '</div>';
   var xp = r.xp, th = r.thuany;
-  var nSan = th ? th.itens.filter(function (i) { return i.origem === 'SAN'; }).length : 0, nDeb = th ? th.itens.length - nSan : 0;
+  var nSan = th ? th.itens.filter(function (i) { return i.origem === 'SAN' && i.situacao !== 'prevista'; }).length : 0,
+    nDeb = th ? th.itens.filter(function (i) { return i.origem === 'DEB'; }).length : 0;
   var ignDeb = th ? th.ignorados.filter(function (i) { return !/anuidade|pagamento|tarifa/.test(i.motivo); }).length : 0;
   h += '<div class="resumo-rev">' +
     '<div><b>' + (xp ? xp.itens.length : 0) + '</b><small>XP · ' + (xp ? xp.itens.filter(function (i) { return i.conhecido && !i.duplicado; }).length : 0) + ' prontos</small></div>' +
@@ -590,24 +726,45 @@ function telaRevisao() {
 
   // Thuany
   if (th) {
+    var comIndice = th.itens.map(function (i, k) { return [i, k]; });
+    // 1. compras novas (à vista ou 1ª parcela) — as únicas que pedem decisão
     ['SAN', 'DEB'].forEach(function (o) {
-      var lista = th.itens.map(function (i, k) { return [i, k]; }).filter(function (x) { return x[0].origem === o && (!x[0].duplicado || x[0].decisao === 'lancar'); });
+      var lista = comIndice.filter(function (x) { var i = x[0]; return i.origem === o && i.situacao !== 'prevista' && i.situacao !== 'semRegistro' && (!i.duplicado || i.decisao === 'lancar'); });
       if (!lista.length) return;
-      h += '<div class="card">' + cab(o === 'SAN' ? 'Santander · Thuany' : 'Débito e Pix · Thuany', 'de quem é · categoria só para Família', true) + lista.map(function (x) { return revThuany(x[0], x[1]); }).join('') + '</div>';
+      h += '<div class="card">' + cab(o === 'SAN' ? 'Compras novas · Santander' : 'Débito e Pix · Thuany', 'de quem é · categoria só para Família', true) + lista.map(function (x) { return revThuany(x[0], x[1]); }).join('') + '</div>';
     });
+    // 2. parcelas sem a compra na planilha — cria a linha com as parcelas que faltam
+    var sem = comIndice.filter(function (x) { return x[0].situacao === 'semRegistro'; });
+    if (sem.length) h += '<div class="card">' + cab('Parcelas sem a compra na planilha', 'cria a linha com as parcelas que faltam', true) + sem.map(function (x) {
+      return revThuany(x[0], x[1]) + '<div class="info" style="margin:-4px 0 6px">Nova linha: ' + esc(x[0].rotuloNovo || '') + ' · <a href="#" data-a="decisao" data-v="th:' + x[1] + ':' + (x[0].decisao === 'lancar' ? 'remover' : 'lancar') + '">' +
+        (x[0].decisao === 'lancar' ? 'não criar' : 'criar mesmo assim') + '</a></div>';
+    }).join('') + '</div>';
+    // 3. parcelas que já estavam na planilha — só informa
+    var prev = comIndice.filter(function (x) { return x[0].situacao === 'prevista'; });
+    if (prev.length) h += '<div class="card" style="gap:0"><button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarPrevistas"><div class="meio"><b>' +
+      (r.mostrarPrevistas ? '▾ ' : '▸ ') + prev.length + (prev.length > 1 ? ' parcelas já previstas' : ' parcela já prevista') + '</b><small>já estavam na planilha desde a 1ª parcela · nada a fazer</small></div><span class="valor">' + brl(soma(prev.map(function (x) { return x[0]; }))) + '</span></button>' +
+      (r.mostrarPrevistas ? prev.map(function (x) {
+        var i = x[0], j = i.linhaPlanilha || {}, dif = Math.round((i.valor - (j.valorPlanilha || 0)) * 100) / 100;
+        return '<div class="item">' + selo('SAN') + '<div class="meio"><b>' + esc(i.descricao) + ' · ' + esc(String(i.parcela).replace(/^0?(\d+)\/0?(\d+)$/, '$1 de $2')) + '</b>' +
+          '<small>→ ' + esc(j.descricaoPlanilha || '') + ' (' + esc(j.aba || '') + ', linha ' + (j.linhaPlanilha || '') + ') · previsto ' + brl(j.valorPlanilha) + (Math.abs(dif) >= 0.01 ? ' · diferença ' + brl(Math.abs(dif)) : '') +
+          (i.pessoa ? ' · ' + esc(i.pessoa) : '') + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>';
+      }).join('') : '') + '</div>';
     if (th.ignorados.length) h += '<div class="suave" style="font-size:12px;line-height:1.5"><b>Ignorados automaticamente:</b> ' + th.ignorados.map(function (i) { return esc(i.descricao) + ' ' + v(brl(Math.abs(i.valor))) + ' (' + esc(i.motivo) + ')'; }).join(' · ') + '</div>';
   }
   if (xp && xp.ignorados.length) h += '<div class="suave" style="font-size:12px">XP ignorados: ' + xp.ignorados.map(function (i) { return esc(i.descricao) + ' ' + v(brl(i.valor)) + ' (' + esc(i.motivo) + ')'; }).join(' · ') + '</div>';
 
-  var pend = pendenciasRev(), n = aLancar();
-  h += '<div class="barra-fixa"><button class="botao' + (pend ? ' pend' : '') + '" data-a="' + (pend ? 'irPendente' : 'lancarRev') + '"' + (!pend && !n ? ' disabled' : '') + '>' +
-    (pend ? 'Falta escolher ' + pend + (pend > 1 ? ' itens' : ' item') + ' · mostrar' : 'Lançar ' + n + ' itens nas planilhas') + '</button></div>';
+  var pend = pendenciasRev(), prontos = aLancar() - pend;
+  h += '<div class="barra-fixa">' + (prontos > 0 ? '<button class="botao" data-a="lancarRev">Lançar ' + prontos + (prontos > 1 ? ' prontos' : ' pronto') + (pend ? '' : ' nas planilhas') + '</button>' : '') +
+    (pend ? '<button class="botao pend" data-a="irPendente">Falta escolher ' + pend + (pend > 1 ? ' itens' : ' item') + ' · mostrar</button>' : '') +
+    (!prontos && !pend ? '<button class="botao" data-a="concluirRev">Concluir o mês</button>' : '') + '</div>' +
+    '<div style="text-align:center;margin-top:8px"><a href="#" data-a="descartarRasc" class="suave" style="font-size:12px">Descartar rascunho e leituras deste mês</a></div>';
   return h;
 }
 function revThuany(i, k) {
   var info = esc(String(i.data || '').slice(0, 5)) + (i.grupo ? ' · ' + i.grupo.itens.length + ' itens · grupo automático' : '') + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') +
-    (i.sugestaoDe === 'encargo' ? ' · encargo: pessoal da Thuany' : i.sugestaoDe ? ' · como “' + esc(i.sugestaoDe) + '”' : '');
-  var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+    (i.sugestaoDe === 'encargo' ? ' · encargo: pessoal da Thuany' : i.sugestaoDe === 'ultima' ? ' · você marcou como ' + esc(i.pessoa) + ' da última vez' :
+      i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '');
+  var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' + (!i.pessoa ? ' sem-pessoa' : '') : '') + '"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
     '<div class="chips peq">' + ['Família', 'Thuany', 'Mãe Thuany'].map(function (p) { return '<button class="chip ' + (i.pessoa === p ? 'ativo' : '') + '" data-a="revPessoa" data-v="' + k + ':' + p + '">' + p + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Família') h += '<select data-c="revTh" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>';
   else if (i.pessoa) h += '<div class="info">Informativo: não entra no rateio. Vai para a planilha da Thuany e para a aba pessoal dela.</div>';
@@ -617,20 +774,27 @@ function revThuany(i, k) {
 }
 function nucleo(desc) { return String(desc).replace(/^Pix\s*·\s*/i, '').replace(/\s*\(débito\)\s*$/i, '').trim(); }
 
-function lancarRev() {
-  var r = S.rev, dados = { ano: r.ano, mes: r.mes, xp: [], thuany: [], lembrar: [] };
-  if (r.xp) r.xp.itens.forEach(function (i) {
-    if (i.decisao !== 'lancar') return;
-    dados.xp.push({ data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado });
-  });
-  if (r.thuany) r.thuany.itens.forEach(function (i) {
-    if (i.decisao !== 'lancar') return;
-    dados.thuany.push({ descricao: i.descricao, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
-      origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado });
-    if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '' });
-  });
-  comCarga('Gravando nas planilhas…', api('lancarRevisao', dados)).then(function (res) {
-    S.resultado = res; S.envio = { csv: null, pdf: null, prints: [] }; render(); window.scrollTo(0, 0);
+function lancarRev(soConcluir) {
+  var r = S.rev, dados = { ano: r.ano, mes: r.mes, xp: [], thuany: [], lembrar: [] }, pend = pendenciasRev();
+  if (!soConcluir) {
+    if (r.xp) r.xp.itens.forEach(function (i) {
+      if (i.decisao !== 'lancar' || xpPendente(i)) return;
+      dados.xp.push({ chave: i.chave, data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado });
+    });
+    if (r.thuany) r.thuany.itens.forEach(function (i) {
+      if (i.decisao !== 'lancar' || thPendente(i)) return;
+      dados.thuany.push({ chave: i.chave, descricao: i.descricao, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
+        origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado });
+      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '' });
+    });
+  }
+  dados.concluir = pend === 0;   // depois deste lançamento não sobra nada pendente
+  salvarRascunho().then(function () {
+    return comCarga('Gravando nas planilhas…', api('lancarRevisao', dados));
+  }).then(function (res) {
+    S.envio = { csv: null, pdf: null, prints: [] }; S.rascSit = null;
+    if (dados.concluir) { S.resultado = res; render(); window.scrollTo(0, 0); }
+    else { toast((res.gravadas || []).length + ' itens lançados. O resto continua no rascunho.'); abrirRevisao(true); }
   }).catch(function () { });
 }
 function telaResultado() {
@@ -748,7 +912,31 @@ function telaAjustes() {
   h += '<div class="card">' + cab('Regras aprendidas', 'criadas nas revisões', true) + ((c.regrasAprendidas || []).length ? c.regrasAprendidas.map(function (g, i) {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.pessoa) + (g.categoria ? ' · ' + esc(rotuloCat(g.categoria)) : '') + '</small></div><button class="x" data-a="tirarAprendida" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') : '<span class="suave" style="font-size:13px">Nenhuma ainda. Marque “Lembrar” na revisão.</span>') + '</div>';
-  h += '<div class="card">' + cab('Categorias', 'lista oficial da Val_Unicos', true) + '<span class="suave" style="font-size:13px">' + (S.categorias || []).length + ' categorias. Criar, renomear e apagar pelo app: em breve.</span></div>';
+  // categorias
+  h += '<div class="card">' + cab('Categorias', 'lista oficial da Val_Unicos', true);
+  if (!S.cats) h += '<button class="botao sec peq" data-a="verCategorias">Gerenciar categorias</button>';
+  else {
+    h += S.cats.filter(function (c) { return c.nome; }).map(function (c, i) {
+      return '<div class="ajuste"><div class="meio"><span>' + esc(rotuloCat(c.nome)) + '</span><small>' + (c.familia ? 'família · entra no rateio' : 'fora do rateio') + (c.original ? '' : ' · criada pelo app') + '</small></div>' +
+        (c.protegida ? '<span class="suave" style="font-size:12px">fixa</span>' : '<span class="chips peq" style="flex:none"><button class="chip" data-a="renomearCat" data-v="' + esc(c.nome) + '">Renomear</button>' +
+          (c.original ? '' : '<button class="chip" data-a="excluirCat" data-v="' + esc(c.nome) + '">Apagar</button>') + '</span>') + '</div>';
+    }).join('');
+    var vagas = (S.cats.filter(function (c) { return c.vagas != null; })[0] || {}).vagas;
+    h += '<span class="suave" style="font-size:12px">' + vagas + ' vaga(s) para categorias novas. As que já existiam têm quadro no Relatorio: podem ser renomeadas, não apagadas.</span>' +
+      (vagas ? '<button class="botao sec peq" data-a="novaCat">+ Nova categoria</button>' : '');
+  }
+  h += '</div>';
+  // planilhas
+  h += '<div class="card">' + cab('Planilhas', 'manutenção (simula antes de aplicar)', true) +
+    linha('Conferir o dicionário', 'Val_Unicos: nome/categoria de cada chave no lugar certo', '<button class="botao sec peq" data-a="conferirDic">Conferir</button>') +
+    linha('Parte A', 'repasse pela lista da família e Relatorio lendo o ano escolhido', '<button class="botao sec peq" data-a="parteA">Ver</button>') +
+    linha('Virada para ' + (new Date().getFullYear() + 1), 'cria ANO' + String(new Date().getFullYear() + 1).slice(2) + ' e Lançamentos' + String(new Date().getFullYear() + 1).slice(2) + ' com as parcelas que continuam', '<button class="botao sec peq" data-a="virada">Ver</button>') + '</div>';
+  // desempenho
+  h += '<div class="card">' + cab('Desempenho', 'tempo de cada abertura, em segundos', true) + ((S.tempos || []).length ? S.tempos.map(function (t) {
+    var seg = function (ms) { return ms == null || ms === '' ? '—' : num(ms / 1000, 1); };
+    return '<div class="ajuste"><div class="meio"><span>' + esc(t.o) + ' · ' + esc(t.quando) + '</span><small>' + (t.cache ? 'da memória' : 'leu as planilhas: XP ' + seg(t.lerXP) + ' s · Thuany ' + seg(t.lerThuany) + ' s') +
+      ' · cálculo ' + seg(t.calcular) + ' s · servidor ' + seg(t.total) + ' s</small></div><b class="v">' + seg(t.tela) + ' s</b></div>';
+  }).join('') + '<span class="suave" style="font-size:12px">O número da direita é o total visto por você: inclui a internet e o tempo do Apps Script acordar.</span>' : '<span class="suave" style="font-size:13px">Abra o painel para medir.</span>') + '</div>';
   h += '<div class="card">' + cab('Conta', '', true) + linha(esc(S.usuario.nome), esc(S.usuario.email), '<button class="botao sec peq" data-a="sair">Sair</button>') +
     '<span class="suave" style="font-size:12px">Versão ' + esc(S.usuario.versao) + (MOCK ? ' · modo demonstração (dados fictícios)' : '') + '</span></div>';
   return h;
@@ -772,14 +960,32 @@ function fecharFolha() { var f = document.getElementById('fundo'); if (f) f.remo
 // ------------------------------------------------------------------ eventos
 
 var ACOES = {
-  aba: function (el) { S.aba = el.getAttribute('data-v'); S.erro = null; if (S.aba !== 'revisao') S.resultado = null; if (S.aba === 'lancamentos') S.lancFiltro.grupo = null; render(); window.scrollTo(0, 0); },
+  aba: function (el) { if (S.aba === 'revisao') salvarRascunho(); S.aba = el.getAttribute('data-v'); S.erro = null; if (S.aba === 'enviar') S.rascSit = null; if (S.aba !== 'revisao') S.resultado = null; if (S.aba === 'lancamentos') S.lancFiltro.grupo = null; render(); window.scrollTo(0, 0); },
   tema: function () { S.tema = temaEfetivo() === 'noite' ? 'dia' : 'noite'; gravarLocal('tema', S.tema); aplicarTema(); render(); },
   temaFixo: function (el) { S.tema = el.getAttribute('data-v'); gravarLocal('tema', S.tema); aplicarTema(); render(); },
   visao: function (el) { S.visao = el.getAttribute('data-v'); render(); },
   abrirGrupo: function (el) { var n = el.getAttribute('data-v'); S.abertos[n] = !S.abertos[n]; render(); },
   compSel: function (el) { S.compSel = +el.getAttribute('data-v'); render(); },
   verLanc: function (el) { S.aba = 'lancamentos'; S.lancFiltro = { origem: 'Todos', pessoa: 'Todas', grupo: el.getAttribute('data-v') }; render(); window.scrollTo(0, 0); },
-  irEnviar: function () { S.envioRef = S.ref; S.aba = 'enviar'; S.fixos = null; render(); window.scrollTo(0, 0); },
+  irEnviar: function () { S.envioRef = S.ref; S.aba = 'enviar'; S.fixos = null; S.rascSit = null; render(); window.scrollTo(0, 0); },
+  desfazer: function () {
+    comCarga('Conferindo o último lançamento…', api('desfazer', { simular: true })).then(function (u) {
+      var lista = u.itens.map(function (i) { return '<div class="linha-valor"><span>' + selo(i.destino === 'XP' ? 'XP' : 'SAN') + ' ' + esc(i.descricao) + ' <small>linha ' + i.linha + '</small>' +
+        (i.ok ? '' : ' <span class="alta">· mudou na planilha</span>') + '</span><span>' + brl(i.valor) + '</span></div>'; }).join('');
+      folha('<h3>Desfazer o último lançamento</h3><span class="suave" style="font-size:13px">Lançado ' + esc(quandoCurto(u.quando)) + ' por ' + esc(u.quem) + ' · ' + u.itens.length + ' linha(s)</span>' +
+        '<div class="caixa" style="max-height:40vh;overflow-y:auto">' + lista + '</div>' +
+        (u.problemas ? '<div class="erro-box">' + u.problemas + ' linha(s) não estão mais como o app gravou. Por segurança, nada será apagado. Corrija na planilha.</div><button class="botao sec" data-a="fecharFolha">Fechar</button>'
+          : '<span class="suave" style="font-size:12px">Essas linhas saem da planilha e os itens voltam a ficar pendentes na revisão do mês (se o rascunho ainda existir).</span>' +
+            '<button class="botao pend" data-a="confirmarDesfazer">Desfazer ' + u.itens.length + ' linha(s)</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>'));
+    }, function () { });
+  },
+  confirmarDesfazer: function () {
+    fecharFolha();
+    comCarga('Desfazendo…', api('desfazer', { simular: false })).then(function (u) {
+      toast('Desfeito: ' + u.itens.length + ' linha(s) apagada(s)' + (u.voltaramAoRascunho ? ' · ' + u.voltaramAoRascunho + ' de volta à revisão' : '') + '.');
+      S.lanc = null; S.rascSit = null; render();
+    }, function () { });
+  },
   nada: function () { },
   limparGrupo: function () { S.lancFiltro.grupo = null; render(); },
   filtroOrigem: function (el) { S.lancFiltro.origem = el.getAttribute('data-v'); render(); },
@@ -790,10 +996,35 @@ var ACOES = {
   escolherChip: function (el) { el.parentNode.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('ativo'); }); el.classList.add('ativo'); },
   fecharFolha: fecharFolha,
   limparArq: function (el, ev) { ev.preventDefault(); var t = el.getAttribute('data-v'); if (t === 'prints') S.envio.prints = []; else S.envio[t] = null; render(); },
-  lerRevisar: lerRevisar,
-  decisao: function (el) { var p = el.getAttribute('data-v').split(':'); var lista = p[0] === 'xp' ? S.rev.xp.itens : S.rev.thuany.itens; lista[+p[1]].decisao = p[2]; render(); },
+  lerFontes: lerFontes,
+  abrirRevisao: function () { abrirRevisao(false); },
+  sairRevisao: function () { salvarRascunho(); S.aba = 'enviar'; S.rascSit = null; S.resultado = null; render(); window.scrollTo(0, 0); },
+  mostrarLeitura: function () { S.rev.mostrarLeitura = !S.rev.mostrarLeitura; render(); },
+  mostrarLancados: function () { S.rev.mostrarLancados = !S.rev.mostrarLancados; render(); },
+  concluirRev: function () { lancarRev(true); },
+  descartarRasc: function () {
+    if (!confirm('Apagar as leituras e todas as escolhas deste mês? O que já foi lançado continua nas planilhas.')) return;
+    var r = S.rev; S.revSujo = {}; clearTimeout(TIMER_RASC);
+    comCarga('Descartando…', api('descartarRascunho', { ano: r.ano, mes: r.mes })).then(function () { S.rev = null; S.rascSit = null; S.aba = 'enviar'; render(); });
+  },
+  registrarRepasse: function () {
+    var p = S.painel, r = p.repasse, f = p.repasseFeito, sf = sentido(r.final);
+    folha('<h3>Repasse feito · ' + nomeMes(p.ref) + '</h3><span class="suave" style="font-size:13px">' + sf.rotulo + ' · calculado ' + brl(Math.abs(r.final)) + '</span>' +
+      '<div class="duas"><label class="campo">Valor<input id="rp-v" inputmode="decimal" value="' + num(f ? f.valor : Math.abs(r.final), 2) + '"></label><label class="campo">Data<input id="rp-d" type="date" value="' + hojeISO() + '"></label></div>' +
+      '<button class="botao" data-a="salvarRepasse">Salvar</button>' + (f ? '<button class="botao sec" data-a="apagarRepasse">Apagar registro</button>' : '') + '<button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarRepasse: function () {
+    var val = lerValor(document.getElementById('rp-v').value), d = document.getElementById('rp-d').value.split('-'), p = S.painel;
+    if (!(val >= 0)) { toast('Valor inválido.'); return; }
+    fecharFolha();
+    comCarga('Salvando…', api('registrarRepasse', { ano: p.ref.ano, mes: p.ref.mes, valor: val, data: d[2] + '/' + d[1] + '/' + d[0], sentido: sentido(p.repasse.final).rotulo }))
+      .then(function (x) { p.repasseFeito = x; render(); });
+  },
+  apagarRepasse: function () { var p = S.painel; fecharFolha(); comCarga('Apagando…', api('registrarRepasse', { ano: p.ref.ano, mes: p.ref.mes, valor: '' })).then(function () { p.repasseFeito = null; render(); }); },
+  decisao: function (el) { var p = el.getAttribute('data-v').split(':'); var lista = p[0] === 'xp' ? S.rev.xp.itens : S.rev.thuany.itens; lista[+p[1]].decisao = p[2]; mudouItem(lista[+p[1]]); render(); },
+  mostrarPrevistas: function () { S.rev.mostrarPrevistas = !S.rev.mostrarPrevistas; render(); },
   mostrarProntos: function () { S.rev.mostrarProntos = !S.rev.mostrarProntos; render(); },
-  revPessoa: function (el) { var p = el.getAttribute('data-v').split(':'); var i = S.rev.thuany.itens[+p[0]]; i.pessoa = p[1]; render(); },
+  revPessoa: function (el) { var p = el.getAttribute('data-v').split(':'); var i = S.rev.thuany.itens[+p[0]]; i.pessoa = p[1]; mudouItem(i); render(); },
   lancarRev: lancarRev,
   irPendente: function () {
     var el = document.querySelector('.rev-item.pendente'); if (!el) return;
@@ -840,6 +1071,66 @@ var ACOES = {
     if (!p || !c) { toast('Preencha a palavra e a categoria.'); return; }
     fecharFolha(); salvarCfg({ palavrasChave: [{ palavra: p, categoria: c }].concat(S.config.palavrasChave || []) }); render();
   },
+  verCategorias: function () { comCarga('Lendo categorias…', api('categorias', {})).then(function (c) { S.cats = c; render(); }); },
+  novaCat: function () {
+    folha('<h3>Nova categoria</h3><label class="campo">Nome (ex.: CARRO - Multas, ou EDUCAÇÃO)<input id="nc-n"></label>' +
+      '<label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="nc-f" checked style="width:20px;min-height:20px"> Entra no rateio da família</label>' +
+      '<span class="suave" style="font-size:12px">"GRUPO - Sub" cai dentro do grupo no painel. Categorias novas não ganham quadro no Relatorio, mas entram no repasse e no app.</span>' +
+      '<button class="botao" data-a="salvarNovaCat">Criar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarNovaCat: function () {
+    var n = document.getElementById('nc-n').value.trim(), f = document.getElementById('nc-f').checked;
+    if (!n) { toast('Dê um nome.'); return; }
+    fecharFolha(); comCarga('Criando…', api('criarCategoria', { nome: n, familia: f })).then(function (c) { S.cats = c; S.categorias = c.filter(function (x) { return x.nome; }).map(function (x) { return x.nome; }); toast('Categoria criada.'); render(); });
+  },
+  renomearCat: function (el) {
+    var de = el.getAttribute('data-v');
+    folha('<h3>Renomear ' + esc(rotuloCat(de)) + '</h3><label class="campo">Novo nome<input id="rc-n" value="' + esc(de) + '"></label>' +
+      '<span class="suave" style="font-size:12px">Troca em todo lugar: lista, dicionário, Lançamentos de todos os anos, lista da família e Ajustes. O Relatorio acompanha sozinho.</span>' +
+      '<button class="botao" data-a="salvarRenomearCat" data-v="' + esc(de) + '">Renomear</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarRenomearCat: function (el) {
+    var de = el.getAttribute('data-v'), para = document.getElementById('rc-n').value.trim();
+    if (!para || para === de) { fecharFolha(); return; }
+    fecharFolha(); comCarga('Renomeando em todas as planilhas…', api('renomearCategoria', { de: de, para: para })).then(function (r) { S.cats = r.lista; S.categorias = r.lista.filter(function (x) { return x.nome; }).map(function (x) { return x.nome; }); toast(r.trocados + ' registros atualizados.'); render(); });
+  },
+  excluirCat: function (el) {
+    var nome = el.getAttribute('data-v');
+    folha('<h3>Apagar ' + esc(rotuloCat(nome)) + '</h3><label class="campo">Os itens desta categoria passam para<select id="ec-a">' + opcoesCategorias('', 'Escolher categoria') + '</select></label>' +
+      '<button class="botao pend" data-a="salvarExcluirCat" data-v="' + esc(nome) + '">Apagar e mover os itens</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarExcluirCat: function (el) {
+    var nome = el.getAttribute('data-v'), alvo = document.getElementById('ec-a').value;
+    if (!alvo) { toast('Escolha para onde vão os itens.'); return; }
+    fecharFolha(); comCarga('Apagando…', api('excluirCategoria', { nome: nome, moverPara: alvo })).then(function (r) { S.cats = r.lista; S.categorias = r.lista.filter(function (x) { return x.nome; }).map(function (x) { return x.nome; }); toast(r.movidos + ' registros movidos.'); render(); });
+  },
+  conferirDic: function () {
+    comCarga('Conferindo a Val_Unicos…', api('conferirDicionario', {})).then(function (r) {
+      folha('<h3>Dicionário (Val_Unicos)</h3>' + (r.desalinhadas ? '<div class="erro-box">' + r.desalinhadas + ' de ' + r.linhas + ' linhas com nome/categoria de outra chave. O próximo lançamento do app corrige sozinho.</div>' :
+        '<div class="ok">✓ ' + r.linhas + ' linhas, todas no lugar certo.</div>') + '<span class="suave" style="font-size:12px">A coluna D guarda a chave dona de cada nome. Se estiver vazia, ela é preenchida no próximo lançamento.</span><button class="botao sec" data-a="fecharFolha">Fechar</button>');
+    });
+  },
+  parteA: function () {
+    comCarga('Simulando…', api('parteA', { simular: true })).then(function (r) {
+      folha('<h3>Parte A</h3>' + (r.mudancas.length ? r.mudancas.map(function (m) { return '<div class="caixa"><b style="font-size:13px">' + esc(m.celula) + '</b><small class="suave" style="overflow-wrap:anywhere">de: ' + esc(m.de) + '</small><small style="overflow-wrap:anywhere">para: ' + esc(m.para) + '</small></div>'; }).join('') +
+        '<button class="botao" data-a="aplicarParteA">Aplicar ' + r.mudancas.length + ' mudança(s)</button>' : '<div class="ok">✓ Já aplicada nestas planilhas.</div>') + '<button class="botao sec" data-a="fecharFolha">Fechar</button>');
+    });
+  },
+  aplicarParteA: function () { fecharFolha(); comCarga('Aplicando…', api('parteA', { simular: false })).then(function (r) { toast('Parte A aplicada · conferência: ' + (r.conferencia || '')); }); },
+  virada: function () {
+    var ano = new Date().getFullYear() + 1;
+    comCarga('Simulando a virada…', api('virarAno', { ano: ano, simular: true })).then(function (r) {
+      folha('<h3>Virada para ' + ano + '</h3>' + r.passos.map(function (p) { return '<div style="font-size:13px">• ' + esc(p) + '</div>'; }).join('') +
+        (r.avisos.length ? '<div class="aviso">' + r.avisos.map(esc).join('<br>') + '</div>' : '') +
+        '<div class="caixa" style="max-height:35vh;overflow-y:auto"><h4>Parcelas que continuam (' + r.continuacoes.length + ')</h4>' + r.continuacoes.map(function (c) { return '<div class="linha-valor"><span>' + esc(c.descricao) + '</span><span>' + c.valores + ' mês(es) · ' + esc(c.origem) + '</span></div>'; }).join('') + '</div>' +
+        '<button class="botao" data-a="aplicarVirada" data-v="' + ano + '">Fazer a virada</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+    });
+  },
+  aplicarVirada: function (el) {
+    var ano = +el.getAttribute('data-v'); fecharFolha();
+    if (!confirm('Criar as abas de ' + ano + ' nas planilhas configuradas? (faça antes nas cópias)')) return;
+    comCarga('Fazendo a virada… (pode levar 1 minuto)', api('virarAno', { ano: ano, simular: false })).then(function () { toast('Virada feita.'); carregarInicio(); });
+  },
   tirarAprendida: function (el) { var l = S.config.regrasAprendidas.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ regrasAprendidas: l }); render(); },
   sair: function () { sair(false); }
 };
@@ -852,11 +1143,11 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
 var MUDANCAS = {
   mesPainel: function (el) { var p = el.value.split('-'); trocarMesPainel(+p[0], +p[1]); },
   mesLanc: function (el) { var p = el.value.split('-'); S.lanc = null; trocarMesPainel(+p[0], +p[1]); },
-  mesEnvio: function (el) { var p = el.value.split('-'); S.envioRef = { ano: +p[0], mes: +p[1] }; S.fixos = null; render(); },
+  mesEnvio: function (el) { var p = el.value.split('-'); S.envioRef = { ano: +p[0], mes: +p[1] }; S.fixos = null; S.rascSit = null; render(); },
   arquivo: aoEscolherArquivo,
-  revXP: function (el) { var p = el.getAttribute('data-v').split(':'); S.rev.xp.itens[+p[0]][p[1]] = el.value; if (p[1] === 'categoria') render(); },
-  revTh: function (el) { var p = el.getAttribute('data-v').split(':'); S.rev.thuany.itens[+p[0]][p[1]] = el.value; render(); },
-  revLembrar: function (el) { S.rev.thuany.itens[+el.getAttribute('data-v')].lembrar = el.checked; },
+  revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
+  revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },
+  revLembrar: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.lembrar = el.checked; mudouItem(i); },
   cfgNum: function (el) { var n = lerValor(el.value); if (!(n >= 0)) { toast('Valor inválido'); return; } var o = {}; o[el.getAttribute('data-v')] = n; salvarCfg(o); },
   cfgInvMes: function (el) {
     var k = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0'), inv = Object.assign({}, S.config.investimentos || {});
