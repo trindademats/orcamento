@@ -179,6 +179,18 @@
         }), ignorados: [].concat(d.santander ? d.santander.ignorados : [], d.extrato ? d.extrato.ignorados : []), conferencia: d.santander ? d.santander.conferencia : null,
           repetidosEntrePrints: d.extrato ? d.extrato.repetidosEntrePrints : 0 };
       }
+      if (out.thuany && d.santander) {   // exemplos da 0.5.6: duplicado com quem, possível igual, parcela impossível e nome amigável
+        var urlT = 'https://docs.google.com/spreadsheets/d/DEMO/edit#gid=0&range=A';
+        out.thuany.itens.push(
+          { id: 'tx1', origem: 'SAN', data: '30/10/2026', descricao: 'EBN *SPOTIFY', valor: 40.9, parcela: '-', pessoa: 'Família', categoria: 'DESPESAS CASA', situacao: 'duplicado', nome: 'SPOTIFY (Assinatura)', nomeSugerido: true,
+            duplicado: { aba: 'Lançamentos26', linhaPlanilha: 3, descricaoPlanilha: 'SPOTIFY (Assinatura)', valorPlanilha: 40.9, pessoaPlanilha: 'Trindade', categoriaPlanilha: 'DESPESAS CASA', fixa: true, outrosMeses: 11, url: urlT + 3, peloApp: false } },
+          { id: 'tx2', origem: 'SAN', data: '15/11/2026', descricao: 'BATATA INGLESA LTDA', valor: 47.9, parcela: '-', pessoa: '', categoria: '', situacao: 'nova',
+            parecido: { aba: 'Lançamentos26', linhaPlanilha: 288, descricaoPlanilha: 'Batata Inglesa (almoço)', valorPlanilha: 47.9, pessoaPlanilha: 'Trindade', categoriaPlanilha: 'COMER FORA', url: urlT + 288, peloApp: false } },
+          { id: 'tx3', origem: 'SAN', data: '16/10/2026', descricao: 'AMAZON BR', valor: 168.91, parcela: '32/10', pessoa: '', categoria: '', situacao: 'nova',
+            parcelaSuspeita: { lida: '32/10', sugerida: '02/10', prevista: { aba: 'Lançamentos26', linhaPlanilha: 271, descricaoPlanilha: 'AMAZON BR 10x(nov-ago)', valorPlanilha: 168.91, pessoaPlanilha: 'Trindade', categoriaPlanilha: 'COMPRAS', url: urlT + 271 } } });
+      }
+      if (out.xp && out.xp.itens[0]) out.xp.itens[0].duplicado = { aba: 'ANO26', linhaPlanilha: 1204, descricaoPlanilha: out.xp.itens[0].estabelecimento, valorPlanilha: out.xp.itens[0].valor, dataPlanilha: out.xp.itens[0].data, portador: 'MARCO', url: 'https://docs.google.com/spreadsheets/d/DEMO/edit#gid=0&range=C1204', peloApp: true, trilha: { quando: '2026-12-03T08:58:00Z', origem: 'XP' } };
+      if (out.xp) out.xp.jaExistemNoMes = { total: 46, porOrigem: { XP: 45, Nubank: 1 }, aba: 'ANO26' };
       if (d.csvNU) {
         var ln = lerCSVNubank_(d.csvNU), its2 = [], ign2 = [];
         ln.forEach(function (l) {

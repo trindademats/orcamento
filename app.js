@@ -1038,6 +1038,7 @@ function mudouItem(i) {
   if (!i || !i.chave) return;
   S.revSujo = S.revSujo || {};
   var d = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar };
+  if (i.parcelaDecidida) d.parcelaDecidida = i.parcelaDecidida;
   if (i.eventoManual) { d.evento = i.evento; d.eventoManual = true; }   // o evento só é salvo quando você mexe na caixa do evento
   if (i.macroManual) { d.macro = i.macro; d.macroManual = true; }
   S.revSujo[i.chave] = d;
@@ -1092,7 +1093,7 @@ function resultadoLeitura() {
 // ------------------------------------------------------------------ revisão
 
 function xpPendente(i) { return i.decisao === 'lancar' && !i.categoria; }
-function thPendente(i) { return i.decisao === 'lancar' && (!i.pessoa || (i.pessoa === 'Família' && !i.categoria)); }
+function thPendente(i) { return i.decisao === 'lancar' && ((i.parcelaSuspeita && !i.parcelaDecidida) || !i.pessoa || (i.pessoa === 'Família' && !i.categoria)); }
 function nuPendente(i) { return i.decisao === 'lancar' && (!i.pessoa || (i.pessoa !== 'Thuany' && !i.categoria)); }
 function pendenciasRev() {
   var r = S.rev, n = 0;
@@ -1109,14 +1110,14 @@ function aLancar() {
 function telaRevisao() {
   var r = S.rev;
   if (r.xp) r.xp.itens.forEach(function (i) { sugerirEventoMacro(i, 'xp'); });
-  if (r.thuany) r.thuany.itens.forEach(function (i) { sugerirEventoMacro(i, 'th'); });
+  if (r.thuany) r.thuany.itens.forEach(function (i) { aplicarParcela(i); sugerirEventoMacro(i, 'th'); });
   if (r.nu) r.nu.itens.forEach(function (i) { sugerirEventoMacro(i, 'nu'); });
   var h = topo('Revisão', nomeMes(r), '<button class="chip" data-a="sairRevisao">‹ Voltar</button>');
   if (S.ocupado) return h + caixaCarga();
   if (S.resultado) return h + telaResultado();
   h += caixaErro() + seloRascunho() + resultadoLeitura();
   if (r.lancados && r.lancados.length) h += '<div class="card" style="gap:0"><button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarLancados"><div class="meio"><b>' +
-    (r.mostrarLancados ? '▾ ' : '▸ ') + '✓ ' + r.lancados.length + ' já lançados</b><small>toque em Redefinir para mudar de quem é ou a categoria</small></div><span class="valor">' + brl(soma(r.lancados)) + '</span></button>' +
+    (r.mostrarLancados ? '▾ ' : '▸ ') + '✓ ' + r.lancados.length + (r.lancados.length > 1 ? ' itens deste mês já gravados pelo app' : ' item deste mês já gravado pelo app') + '</b><small>' + esc(ondeForam(r.lancados)) + ' · toque para ver e redefinir</small></div><span class="valor">' + brl(soma(r.lancados)) + '</span></button>' +
     (r.mostrarLancados ? r.lancados.map(function (i, k) { return '<div class="item">' + selo(i.origem || 'XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento || i.descricao) + '</b><small>' + esc(pessoaDoItem(i)) + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' +
       '<button class="chip peq-chip" data-a="redefLancado" data-v="' + k + '">Redefinir</button></div>'; }).join('') : '') + '</div>';
   var xp = r.xp, th = r.thuany;
@@ -1137,22 +1138,26 @@ function telaRevisao() {
   var ja = xp && xp.jaExistemNoMes, jaN = ja && (typeof ja === 'number' ? ja : ja.total);
   if (jaN) {
     var orig = typeof ja === 'object' ? Object.keys(ja.porOrigem) : [];
-    var det = orig.length === 1 ? orig[0] : orig.map(function (o) { return o + ' ' + ja.porOrigem[o]; }).join(', ');
-    h += '<div class="aviso">Os gastos da família de ' + MESES[r.mes - 1].toLowerCase() + ' (aba ' + esc((ja && ja.aba) || 'ANO' + String(r.ano).slice(2)) + ') já têm ' + jaN + (jaN > 1 ? ' lançamentos' : ' lançamento') +
-      (det ? ' (' + esc(det) + ')' : '') + '. Os repetidos aparecem marcados abaixo.</div>';
+    var det = orig.map(function (o) { return o + ' ' + ja.porOrigem[o]; }).join(', ');
+    var abaANO = (ja && ja.aba) || 'ANO' + String(r.ano).slice(2);
+    var desteRasc = (r.lancados || []).filter(function (i) { var f = fonteDaChave(i); return f === 'XP' || (f === 'NU' && i.pessoa !== 'Trindade'); }).length;
+    h += '<div class="aviso">A aba <b>' + esc(abaANO) + '</b> de ' + MESES[r.mes - 1].toLowerCase() + ' já tem <b>' + jaN + (jaN > 1 ? ' linhas' : ' linha') + '</b>' + (det ? ' (' + esc(det) + ')' : '') +
+      (desteRasc >= jaN ? ', todas gravadas por este rascunho.' : desteRasc ? ': ' + desteRasc + ' gravadas por este rascunho e ' + (jaN - desteRasc) + ' de antes ou digitadas na planilha.' : ', de antes ou digitadas na planilha.') +
+      ' Item desta revisão igual a uma delas aparece em “Possíveis duplicados”, dizendo qual é.</div>';
   }
   if (th && th.repetidosEntrePrints) h += '<div class="suave" style="font-size:12px">' + th.repetidosEntrePrints + ' movimento(s) apareciam em dois prints e foram contados uma vez.</div>';
 
-  // duplicados
+  // duplicados (e "possível igual": mesmo valor, outro nome) — sempre dizendo com qual linha
   var dups = [];
-  if (xp) xp.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['xp', k, i, i.estabelecimento]); });
-  if (th) th.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['th', k, i, i.descricao]); });
-  if (r.nu) r.nu.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['nu', k, i, i.descricao]); });
-  if (dups.length) h += '<div class="card">' + cab('Possíveis duplicados', 'já estão na planilha', true) + dups.map(function (d) {
-    var i = d[2];
-    return '<div class="rev-item dup"><div class="lin1">' + selo(d[0] === 'xp' ? 'XP' : d[0] === 'nu' ? 'NU' : i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(d[3]) + '</b><div class="info">' + esc(i.data || '') + (i.parcela && i.parcela !== '-' ? ' · ' + esc(i.parcela) : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
-      '<div class="chips peq"><button class="chip ' + (i.decisao === 'remover' ? 'ativo' : '') + '" data-a="decisao" data-v="' + d[0] + ':' + d[1] + ':remover">Não lançar</button>' +
-      '<button class="chip ' + (i.decisao === 'lancar' ? 'ativo' : '') + '" data-a="decisao" data-v="' + d[0] + ':' + d[1] + ':lancar">Lançar mesmo assim</button></div></div>';
+  if (xp) xp.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['xp', k, i, i.estabelecimento, i.duplicado, false]); });
+  if (th) th.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['th', k, i, i.nome || i.descricao, i.duplicado, false]); else if (i.parecido) dups.push(['th', k, i, i.nome || i.descricao, i.parecido, true]); });
+  if (r.nu) r.nu.itens.forEach(function (i, k) { if (i.duplicado) dups.push(['nu', k, i, i.descricao, i.duplicado, false]); });
+  if (dups.length) h += '<div class="card">' + cab('Possíveis duplicados', 'o app achou uma linha igual na planilha · você decide', true) + dups.map(function (d) {
+    var i = d[2], parecido = d[5];
+    return '<div class="rev-item dup"><div class="lin1">' + selo(d[0] === 'xp' ? 'XP' : d[0] === 'nu' ? 'NU' : i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(d[3]) + '</b><div class="info">' + esc(String(i.data || '').slice(0, 10)) + (i.parcela && i.parcela !== '-' ? ' · ' + esc(i.parcela) : '') +
+      (parecido ? ' · <b>mesmo valor, nome diferente</b>' : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' + textoIgual(d[4], d[0], r.mes) +
+      '<div class="chips peq"><button class="chip ' + (i.decisao === 'remover' ? 'ativo' : '') + '" data-a="decisao" data-v="' + d[0] + ':' + d[1] + ':remover">' + (parecido ? 'Não lançar (é a mesma)' : 'Não lançar') + '</button>' +
+      '<button class="chip ' + (i.decisao === 'lancar' ? 'ativo' : '') + '" data-a="decisao" data-v="' + d[0] + ':' + d[1] + ':lancar">' + (parecido ? 'Lançar (é outra compra)' : 'Lançar mesmo assim') + '</button></div></div>';
   }).join('') + '</div>';
 
   // XP
@@ -1176,7 +1181,7 @@ function telaRevisao() {
     var comIndice = th.itens.map(function (i, k) { return [i, k]; });
     // 1. compras novas (à vista ou 1ª parcela) — as únicas que pedem decisão
     ['SAN', 'DEB'].forEach(function (o) {
-      var lista = comIndice.filter(function (x) { var i = x[0]; return i.origem === o && i.situacao !== 'prevista' && i.situacao !== 'semRegistro' && (!i.duplicado || i.decisao === 'lancar'); });
+      var lista = comIndice.filter(function (x) { var i = x[0]; return i.origem === o && i.situacao !== 'prevista' && i.situacao !== 'semRegistro' && ((!i.duplicado && !(i.parecido && i.decisao === 'remover')) || i.decisao === 'lancar'); });
       if (!lista.length) return;
       h += '<div class="card">' + cab(o === 'SAN' ? 'Compras novas · Santander' : 'Débito e Pix · Thuany', 'de quem é · categoria só para Família', true) + lista.map(function (x) { return revThuany(x[0], x[1]); }).join('') + '</div>';
     });
@@ -1194,6 +1199,7 @@ function telaRevisao() {
         var i = x[0], j = i.linhaPlanilha || {}, dif = Math.round((i.valor - (j.valorPlanilha || 0)) * 100) / 100;
         return '<div class="item">' + selo('SAN') + '<div class="meio"><b>' + esc(i.descricao) + ' · ' + esc(String(i.parcela).replace(/^0?(\d+)\/0?(\d+)$/, '$1 de $2')) + '</b>' +
           '<small>→ ' + esc(j.descricaoPlanilha || '') + ' (' + esc(j.aba || '') + ', linha ' + (j.linhaPlanilha || '') + ') · previsto ' + brl(j.valorPlanilha) + (Math.abs(dif) >= 0.01 ? ' · diferença ' + brl(Math.abs(dif)) : '') +
+          (i.parcelaSuspeita ? ' · parcela corrigida de ' + esc(i.parcelaSuspeita.lida) + ' (<a href="#" data-a="parcelaDecidir" data-v="' + x[1] + ':lida">desfazer</a>)' : '') +
           (i.pessoa ? ' · ' + esc(i.pessoa) : '') + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>';
       }).join('') : '') + '</div>';
     if (th.ignorados.length) h += '<div class="suave" style="font-size:12px;line-height:1.5"><b>Ignorados automaticamente:</b> ' + th.ignorados.map(function (i) { return esc(i.descricao) + ' ' + v(brl(Math.abs(i.valor))) + ' (' + esc(i.motivo) + ')'; }).join(' · ') + '</div>';
@@ -1218,11 +1224,59 @@ function telaRevisao() {
     '<div style="text-align:center;margin-top:8px"><a href="#" data-a="descartarRasc" class="suave" style="font-size:12px">Descartar rascunho e leituras deste mês</a></div>';
   return h;
 }
+var PESSOA_PLANILHA = { 'Trindade': 'Família', 'Meu': 'Thuany', 'Mãe': 'Mãe Thuany', 'Só Trindade': 'Trindade' };
+function fonteDaChave(i) { var f = String(i.chave || '').split('|')[0]; return /^(XP|SAN|DEB|NU)$/.test(f) ? f : (i.origem || 'XP'); }
+/** "XP 45 → ANO26 · Nubank 54 → 53 em Pessoal Trindade, 1 na ANO26" */
+function ondeForam(lista) {
+  var c = { XP: 0, SAN: 0, DEB: 0, NUp: 0, NUa: 0 };
+  lista.forEach(function (i) { var f = fonteDaChave(i); if (f === 'NU') c[i.pessoa === 'Trindade' ? 'NUp' : 'NUa']++; else c[f] = (c[f] || 0) + 1; });
+  var p = [], abaA = 'ANO' + String((S.rev && S.rev.ano) || '').slice(2);
+  if (c.XP) p.push('XP ' + c.XP + ' → ' + abaA);
+  if (c.NUp + c.NUa) p.push('Nubank ' + (c.NUp + c.NUa) + ' → ' + [c.NUp ? c.NUp + ' em Pessoal Trindade' : '', c.NUa ? c.NUa + ' na ' + abaA : ''].filter(Boolean).join(', '));
+  if (c.SAN + c.DEB) p.push('Santander/Débitos ' + (c.SAN + c.DEB) + ' → planilha da Thuany');
+  return p.join(' · ');
+}
+/** Com qual linha o item é igual: onde está, o que tem nela e de onde veio. */
+function textoIgual(j, lista, mes) {
+  if (!j || typeof j !== 'object') return '<div class="igual">Já existe uma linha igual na planilha.</div>';
+  var planilha = lista === 'th' ? 'Planilha da Thuany' : 'Orçamento Familiar';
+  var quem = lista === 'th' && j.pessoaPlanilha ? ' · ' + esc(PESSOA_PLANILHA[j.pessoaPlanilha] || j.pessoaPlanilha) : (j.portador ? ' · ' + esc(j.portador) : '');
+  var detalhe = '“' + esc(j.descricaoPlanilha || '') + '”' + quem + (j.categoriaPlanilha ? ' · ' + esc(rotuloCat(j.categoriaPlanilha)) : '') + ' · ' + brl(j.valorPlanilha) +
+    (lista === 'th' ? ' em ' + MESES[mes - 1].slice(0, 3).toUpperCase() : (j.dataPlanilha ? ' · ' + esc(String(j.dataPlanilha).slice(0, 10)) : '')) + (j.parcelaPlanilha && j.parcelaPlanilha !== '-' ? ' · ' + esc(j.parcelaPlanilha) : '');
+  var NOMES_ORIGEM = { XP: 'fatura XP', SAN: 'fatura Santander', DEB: 'débitos', NU: 'Nubank', MAN: 'manual', FIX: 'contas fixas' };
+  var deOnde = j.fixa ? 'Linha fixa: tem valor em ' + (j.outrosMeses + 1) + ' meses (digitada para o ano todo).'
+    : j.peloApp ? 'Lançada pelo app ' + esc(quandoCurto(j.trilha && j.trilha.quando)) + (j.trilha && j.trilha.origem ? ' (' + esc(NOMES_ORIGEM[j.trilha.origem] || j.trilha.origem) + ')' : '') + '.'
+    : 'Digitada direto na planilha.';
+  return '<div class="igual"><span><b>Igual a:</b> ' + planilha + ' → ' + esc(j.aba || '') + ', linha ' + (j.linhaPlanilha || '?') +
+    (j.url ? ' · <a href="' + esc(j.url) + '" target="_blank" rel="noopener">abrir na planilha</a>' : '') + '</span><span>' + detalhe + '</span><span class="suave">' + deOnde + '</span></div>';
+}
+/** Parcela impossível ("32/10"): o app aponta e sugere; a decisão é sua. */
+function alertaParcela(i, k) {
+  var sp = i.parcelaSuspeita; if (!sp) return '';
+  var j = sp.prevista;
+  var h = '<div class="alerta-parcela"><span>⚠ Parcela lida como <b>' + esc(sp.lida) + '</b>: impossível (a parcela é maior que o total). ' +
+    (sp.sugerida ? 'Provável: <b>' + esc(sp.sugerida) + '</b>' + (j ? ', que confere com “' + esc(j.descricaoPlanilha) + '” (' + esc(j.aba) + ', linha ' + j.linhaPlanilha + ', ' + brl(j.valorPlanilha) + ' neste mês). Com ' + esc(sp.sugerida) + ' nada é lançado: a parcela já está na planilha.'
+      : '. Não achei essa parcela na planilha: com ' + esc(sp.sugerida) + ' o app cria a linha com as parcelas que faltam.') : 'Não consegui sugerir a leitura certa.') + '</span>' +
+    '<div class="chips peq">' + (sp.sugerida ? '<button class="chip ' + (i.parcelaDecidida === 'sugerida' ? 'ativo' : '') + '" data-a="parcelaDecidir" data-v="' + k + ':sugerida">Usar ' + esc(sp.sugerida) + '</button>' : '') +
+    '<button class="chip ' + (i.parcelaDecidida === 'lida' ? 'ativo' : '') + '" data-a="parcelaDecidir" data-v="' + k + ':lida">Manter como veio (à vista)</button>' +
+    '<button class="chip ' + (i.decisao === 'remover' && i.parcelaDecidida !== 'sugerida' ? 'ativo' : '') + '" data-a="decisao" data-v="th:' + k + ':remover">Não lançar</button></div></div>';
+  return h;
+}
+function aplicarParcela(i) {
+  var sp = i.parcelaSuspeita; if (!sp) return;
+  if (i.parcelaDecidida === 'sugerida' && sp.sugerida) {
+    i.parcela = sp.sugerida;
+    if (sp.prevista && !i.lancado) { i.situacao = 'prevista'; i.linhaPlanilha = sp.prevista; }
+  } else { i.parcela = sp.lida; if (i.situacao === 'prevista') i.situacao = 'nova'; }
+}
 function revThuany(i, k) {
   var info = esc(String(i.data || '').slice(0, 5)) + (i.grupo ? ' · ' + i.grupo.itens.length + ' itens · grupo automático' : '') + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') +
     (i.sugestaoDe === 'encargo' ? ' · encargo: pessoal da Thuany' : i.sugestaoDe === 'ultima' ? ' · você marcou como ' + esc(i.pessoa) + ' da última vez' :
       i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '');
   var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' + (!i.pessoa ? ' sem-pessoa' : '') : '') + '"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+    alertaParcela(i, k) +
+    '<input class="nome-amigavel" data-c="revThNome" data-v="' + k + '" value="' + esc(i.nome || '') + '" placeholder="Nome amigável (vazio = como veio na fatura)" aria-label="Nome amigável">' +
+    (i.nomeSugerido && i.nome ? '<div class="info">nome amigável lembrado de outra fatura</div>' : '') +
     '<div class="chips peq rolar">' + ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'].map(function (p) { return '<button class="chip ' + (i.pessoa === p ? 'ativo' : '') + '" data-a="revPessoa" data-v="' + k + ':' + p + '">' + p + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Família') h += '<select data-c="revTh" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>';
   else if (i.pessoa === 'Trindade') h += '<div class="info">Só do Trindade, pago pela Thuany: ele devolve o valor inteiro (desconta do repasse). Aparece na tela pessoal dele.</div>';
@@ -1304,7 +1358,9 @@ function lancarRev(soConcluir) {
     });
     if (r.thuany) r.thuany.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || thPendente(i)) return;
-      dados.thuany.push({ chave: i.chave, descricao: i.descricao, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
+      var nomeAm = String(i.nome || '').trim();
+      if (nomeAm && nomeAm !== i.descricao && !i.grupo) (dados.nomesThuany = dados.nomesThuany || []).push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', nome: nomeAm });
+      dados.thuany.push({ chave: i.chave, descricao: i.descricao, nome: nomeAm, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
         origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado, evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
       if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '' });
     });
@@ -1487,6 +1543,9 @@ function telaAjustes() {
   h += '<div class="card">' + cab('Regras aprendidas', 'criadas nas revisões', true) + ((c.regrasAprendidas || []).length ? c.regrasAprendidas.map(function (g, i) {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.pessoa) + (g.categoria ? ' · ' + esc(rotuloCat(g.categoria)) : '') + '</small></div><button class="x" data-a="tirarAprendida" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') : '<span class="suave" style="font-size:13px">Nenhuma ainda. Marque “Lembrar” na revisão.</span>') + '</div>';
+  h += sanfona('nomesTh', 'Nomes amigáveis · planilha da Thuany', (c.nomesThuany || []).length + ' nomes · o que vem na fatura → o que vai para a planilha', ((c.nomesThuany || []).length ? c.nomesThuany.map(function (g, i) {
+    return '<div class="ajuste"><div class="meio"><span>' + esc(g.nome) + '</span><small>' + esc(g.padrao) + '</small></div><button class="chip peq-chip" data-a="editarNomeTh" data-v="' + i + '">Editar</button><button class="x" data-a="tirarNomeTh" data-v="' + i + '" aria-label="Remover">×</button></div>';
+  }).join('') : '<span class="suave" style="font-size:13px">Nenhum ainda.</span>') + '<span class="suave" style="font-size:12px">O app lembra sozinho quando você digita um nome amigável na revisão.</span>');
   // categorias
   h += '<div class="card">' + cab('Categorias', 'lista oficial da Val_Unicos', true);
   if (!S.cats) h += '<button class="botao sec peq" data-a="verCategorias">Gerenciar categorias</button>';
@@ -1535,6 +1594,19 @@ function fecharFolha() { var f = document.getElementById('fundo'); if (f) f.remo
 // ------------------------------------------------------------------ eventos
 
 var ACOES = {
+  parcelaDecidir: function (el, ev) {
+    if (ev) ev.preventDefault();
+    var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]], sp = i.parcelaSuspeita;
+    i.parcelaDecidida = p[1];
+    i.decisao = p[1] === 'sugerida' && sp.prevista ? 'remover' : 'lancar';   // parcela já prevista na planilha: não grava nada
+    aplicarParcela(i); mudouItem(i); render();
+  },
+  tirarNomeTh: function (el) { var l = (S.config.nomesThuany || []).slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ nomesThuany: l }); render(); },
+  editarNomeTh: function (el) {
+    var l = (S.config.nomesThuany || []).map(function (x) { return Object.assign({}, x); }), k = +el.getAttribute('data-v');
+    var n = prompt('Nome amigável para ' + l[k].padrao + ':', l[k].nome); if (n == null || !n.trim()) return;
+    l[k].nome = n.trim(); salvarCfg({ nomesThuany: l }); render();
+  },
   lancarDaTela: function () { lancarDaTela(); },
   abrirColeta: function (el, ev) { ev.preventDefault(); abrirColeta(el.getAttribute('data-v')); },
   copiarColeta: function (el) { var n = document.getElementById('txt-' + el.getAttribute('data-v')); if (n) copiarTexto(n.textContent); },
@@ -1834,6 +1906,7 @@ var MUDANCAS = {
   mesEnvio: function (el) { var p = el.value.split('-'); definirMes({ ano: +p[0], mes: +p[1] }); render(); },
   arquivo: aoEscolherArquivo,
   revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
+  revThNome: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.nome = el.value.trim(); i.nomeSugerido = false; mudouItem(i); },
   revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },
   revNu: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; i[p[1]] = el.value; i.mexido = true; if (p[1] === 'evento') i.eventoManual = true; mudouItem(i); render(); },
   revEv: function (el) {

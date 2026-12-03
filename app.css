@@ -368,3 +368,12 @@ body.arrastando .envio { border-style: dashed; }
 }
 .etapa i.so-pc { font-style: normal; }
 @media (max-width: 560px) { .etapa i.so-pc { display: none; } }
+
+/* revisão 0.5.6: nome amigável, com quem é o duplicado, parcela impossível */
+.nome-amigavel { width: 100%; box-sizing: border-box; margin-top: 6px; }
+.igual { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; line-height: 1.45; padding: 8px 10px; margin: 6px 0; border-radius: 9px; background: var(--campo); border: 1px solid var(--linha); }
+.igual a { color: var(--marca); font-weight: 600; }
+.alerta-parcela { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.45; padding: 8px 10px; margin: 6px 0; border-radius: 9px; background: #FFF4D6; color: #6B4A00; }
+[data-tema="noite"] .alerta-parcela { background: #382D10; color: #F5D27A; }
+.alerta-parcela .chips { flex-wrap: wrap; overflow: visible; }
+.nome-amigavel { font-size: 13px; }
