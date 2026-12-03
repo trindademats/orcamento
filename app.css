@@ -273,3 +273,27 @@ select { appearance: auto; }
 .envio.lido { border-style: solid; }
 .arq.ok { color: var(--baixa); }
 .barra-fixa { display: flex; flex-direction: column; gap: 8px; }
+
+/* ---------- 0.5.0 */
+:root, [data-tema="dia"] { color-scheme: light; }
+[data-tema="noite"] { color-scheme: dark; }
+/* SAN com TRI: Santander do Trindade */
+.selo.tri { position: relative; margin-right: 8px; }
+.selo.tri i { position: absolute; top: -7px; right: -11px; font-style: normal; font-size: 8px; font-weight: 800; line-height: 1; padding: 2px 3px;
+  border-radius: 6px; background: #FFFFFF; color: #B90020; border: 1.5px solid #B90020; }
+.selo.PIX { background: var(--trilho); color: var(--texto); }
+/* ícones do painel com andamento ("SAN 20/30") */
+.arq-ico.andamento { width: auto; min-width: 38px; padding: 0 7px; display: inline-flex; align-items: center; gap: 4px; }
+.arq-ico.andamento small { font-size: 10px; font-weight: 700; opacity: .9; }
+.arq-ico.andamento::after { content: ''; position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: rgba(255,255,255,.35); border-radius: 0 0 8px 8px; }
+/* enviar: já enviado */
+.envio.lido { cursor: default; border-color: #16C25B; }
+.envio .ico { position: relative; }
+.envio .ico .ok-ico { position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; border-radius: 50%; background: #16C25B; color: #FFFFFF;
+  font-style: normal; font-size: 11px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.envio .arq.ok { color: #13A04C; }
+.acoes-envio { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.acoes-envio .botao { cursor: pointer; }
+/* leitura: emenda entre prints */
+.tabela-leitura tr.emenda td { color: var(--suave); }
+.tag-evento { background: var(--trilho); color: var(--texto); border-radius: 6px; padding: 1px 6px; font-size: 11px; white-space: nowrap; }

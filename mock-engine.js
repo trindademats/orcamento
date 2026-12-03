@@ -7,8 +7,12 @@ var MESES = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO'
 var MESES_ABREV = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
 var MESES_MIN = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
-/** Mapeia a escolha do app para o que a planilha da Thuany usa na coluna Pessoa. */
-var PESSOA_THUANY = { 'Família': 'Trindade', 'Thuany': 'Meu', 'Mãe Thuany': 'Mãe' };
+/**
+ * Mapeia a escolha do app para o que a planilha da Thuany usa na coluna Pessoa.
+ * Atenção: na planilha dela, "Trindade" quer dizer FAMÍLIA (dividido com ele). Gasto só dele, pago por ela, é "Só Trindade".
+ */
+var PESSOA_THUANY = { 'Família': 'Trindade', 'Thuany': 'Meu', 'Mãe Thuany': 'Mãe', 'Trindade': 'Só Trindade' };
+var SO_TRINDADE = 'Só Trindade';
 
 /** Normaliza texto para comparação: espaços colapsados, sem espaço nas pontas, maiúsculas. */
 function norm_(s) {
@@ -280,10 +284,121 @@ function sugerirPorSemelhanca_(texto, candidatos) {
   return pontos ? melhor : null;
 }
 
+// ---------------------------------------------------------------- Nubank (CSV)
+
+/**
+ * CSV do Nubank: "date,title,amount" separado por VÍRGULA, com aspas em volta dos valores ("107,89", "- 2.417,02")
+ * e aspas dobradas dentro do texto (IOF de ""Anthropic* Claude Sub""). A parcela vem no fim do título: " - Parcela 3/12".
+ */
+function lerCSVNubank_(texto) {
+  var linhas = separarCSV_(String(texto).replace(/^﻿/, ''), ',').filter(function (c) { return c.join('').trim(); });
+  if (!linhas.length) throw erro_('ARQUIVO', 'O CSV está vazio.');
+  var cab = linhas[0].map(function (s) { return norm_(s); });
+  var idx = { data: cab.indexOf('DATE'), titulo: cab.indexOf('TITLE'), valor: cab.indexOf('AMOUNT') };
+  if (idx.data < 0) idx.data = cab.indexOf('DATA');
+  if (idx.titulo < 0) idx.titulo = cab.indexOf('DESCRIÇÃO') >= 0 ? cab.indexOf('DESCRIÇÃO') : cab.indexOf('TITULO');
+  if (idx.valor < 0) idx.valor = cab.indexOf('VALOR');
+  if (idx.data < 0 || idx.titulo < 0 || idx.valor < 0) throw erro_('ARQUIVO', 'Não reconheci o CSV do Nubank (esperava date,title,amount).');
+  return linhas.slice(1).map(function (c, i) {
+    var titulo = String(c[idx.titulo] || '').trim(), parcela = '-';
+    var m = titulo.match(/\s*-\s*Parcela\s+(\d{1,2})\s*\/\s*(\d{1,2})\s*$/i);
+    if (m) { parcela = (+m[1]) + ' de ' + (+m[2]); titulo = titulo.slice(0, m.index).trim(); }
+    var d = lerData_(c[idx.data]);
+    return { linhaArquivo: i + 2, data: d ? dataTexto_(d) : String(c[idx.data] || '').trim(), descricao: titulo, original: String(c[idx.titulo] || '').trim(),
+      valor: numeroBR_(String(c[idx.valor] || '').replace(/\s/g, '')), parcela: parcela };
+  });
+}
+
+/** CSV com aspas (RFC 4180): devolve linhas de células. */
+function separarCSV_(t, sep) {
+  var out = [], linha = [], cel = '', aspas = false;
+  for (var i = 0; i < t.length; i++) {
+    var ch = t[i];
+    if (aspas) {
+      if (ch === '"') { if (t[i + 1] === '"') { cel += '"'; i++; } else aspas = false; }
+      else cel += ch;
+    } else if (ch === '"') aspas = true;
+    else if (ch === sep) { linha.push(cel); cel = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; linha.push(cel); out.push(linha); linha = []; cel = ''; }
+    else cel += ch;
+  }
+  if (cel !== '' || linha.length) { linha.push(cel); out.push(linha); }
+  return out;
+}
+
+var ENCARGO_REGEX = /MULTA|JUROS|\bIOF\b|ENCARGO|REFINANCIAMENTO|TARIFA|ANUIDADE/i;
+
+// ---------------------------------------------------------------- mês do arquivo
+
+/**
+ * Mês de vencimento que o CONTEÚDO de uma fatura indica: a compra mais recente (sem parcela) mais um mês.
+ * Ex.: compras até 19/11 -> fatura de dezembro. datas = ['dd/mm/aaaa', ...]
+ */
+function mesPelasCompras_(datas) {
+  var maior = 0;
+  datas.forEach(function (s) { var d = lerData_(s); if (d) maior = Math.max(maior, d.ano * 10000 + d.mes * 100 + d.dia); });
+  if (!maior) return null;
+  var s = somarMeses_(Math.floor(maior / 10000), Math.floor(maior / 100) % 100, 1);
+  return { ano: s.ano, mes: s.mes };
+}
+
+/** Mês mais frequente entre as datas (para os prints do extrato: débitos de novembro -> referência dezembro). */
+function mesMaisFrequente_(datas) {
+  var c = {};
+  datas.forEach(function (d) { if (d) { var k = d.ano * 100 + d.mes; c[k] = (c[k] || 0) + 1; } });
+  var ks = Object.keys(c); if (!ks.length) return null;
+  ks.sort(function (a, b) { return c[b] - c[a]; });
+  return { ano: Math.floor(+ks[0] / 100), mes: +ks[0] % 100 };
+}
+
+/**
+ * Confere o mês escolhido com o que o arquivo diz (nome e conteúdo). Devolve null se bate,
+ * ou { detectado:{ano,mes}, motivos:[...] } se o arquivo parece ser de outro mês.
+ */
+function conferirMes_(ref, pelaNome, peloConteudo, textoConteudo) {
+  var mot = [], det = null;
+  var igual = function (a, b) { return a && b && a.ano === b.ano && a.mes === b.mes; };
+  var nomeMes = function (m) { return MESES[m.mes - 1].toLowerCase() + '/' + m.ano; };
+  if (peloConteudo && !igual(peloConteudo, ref)) { det = peloConteudo; mot.push(textoConteudo + ' indica ' + nomeMes(peloConteudo)); }
+  if (pelaNome && !igual(pelaNome, ref)) { det = det || pelaNome; mot.push('o nome do arquivo indica ' + nomeMes(pelaNome)); }
+  if (!mot.length) return null;
+  return { detectado: det, motivos: mot };
+}
+
+// ---------------------------------------------------------------- prints do extrato: emenda
+
+/**
+ * Prints tirados em sequência costumam repetir o fim do anterior no começo do seguinte.
+ * Para cada print k+1, acha o maior trecho do COMEÇO dele que é igual ao FIM do print k (na mesma ordem) e marca
+ * esses movimentos como "emenda": aparecem riscados no Resultado da Leitura e não entram duas vezes.
+ * Movimentos iguais que NÃO estão na emenda (ex.: dois cafés de mesmo valor no mesmo dia, no meio de um print) continuam.
+ * movs = [{imagem, data, tipo, descricao, valor, entrada}] na ordem lida. Devolve os mesmos objetos com .emenda = nº do print repetido.
+ */
+function marcarEmendas_(movs) {
+  var chave = function (m) { return [String(m.data).toUpperCase(), norm_(m.tipo), norm_(m.descricao), Number(m.valor).toFixed(2), !!m.entrada].join('|'); };
+  var porImg = {}, ordem = [];
+  movs.forEach(function (m) { var k = Number(m.imagem); if (!porImg[k]) { porImg[k] = []; ordem.push(k); } porImg[k].push(m); });
+  ordem.sort(function (a, b) { return a - b; });
+  for (var i = 1; i < ordem.length; i++) {
+    var ant = porImg[ordem[i - 1]].filter(function (m) { return !m.emenda; }), atu = porImg[ordem[i]];
+    if (!ant.length) ant = porImg[ordem[i - 1]];
+    var melhor = 0;
+    for (var t = Math.min(ant.length, atu.length); t >= 1; t--) {
+      var ok = true;
+      for (var j = 0; j < t; j++) if (chave(ant[ant.length - t + j]) !== chave(atu[j])) { ok = false; break; }
+      if (ok) { melhor = t; break; }
+    }
+    for (var q = 0; q < melhor; q++) atu[q].emenda = ordem[i - 1];
+  }
+  return movs;
+}
+
 if (typeof module !== 'undefined') {
   module.exports.lerCSVXP_ = lerCSVXP_; module.exports.numeroBR_ = numeroBR_; module.exports.vencimentoDoNome_ = vencimentoDoNome_;
   module.exports.dataComAno_ = dataComAno_; module.exports.casaPadrao_ = casaPadrao_; module.exports.agrupar_ = agrupar_;
   module.exports.classificarExtrato_ = classificarExtrato_; module.exports.sugerirPorSemelhanca_ = sugerirPorSemelhanca_;
+  module.exports.lerCSVNubank_ = lerCSVNubank_; module.exports.separarCSV_ = separarCSV_; module.exports.mesPelasCompras_ = mesPelasCompras_;
+  module.exports.mesMaisFrequente_ = mesMaisFrequente_; module.exports.conferirMes_ = conferirMes_; module.exports.marcarEmendas_ = marcarEmendas_;
 }
 /**
  * Painel.gs — números do painel. Leitura (coletar) separada do cálculo (calcularPainel_, puro e testável).
@@ -325,7 +440,8 @@ function r2_(n) { return Math.round(n * 100) / 100; }
 /**
  * Cálculo puro.
  * reg.xp:     [{k, data, estab, nome, valor, parcela, categoria}]           (k = chaveMes da fatura)
- * reg.thuany: [{descricao, pessoa:'Trindade'|'Meu'|'Mãe', categoria, valores:{k: valor}}]
+ * reg.thuany: [{descricao, pessoa:'Trindade'|'Meu'|'Mãe'|'Só Trindade', categoria, valores:{k: valor}}]
+ * reg.pessoal: [{k, data, desc, valor, parcela, categoria, meio, evento, origem}]   (aba Pessoal Trindade; pode faltar)
  * cfg: lerConfig_() + {categoriasFamilia, investimentos:{'2026-12':2000}}
  */
 function calcularPainel_(reg, cfg, ano, mes, opcoes) {
@@ -413,7 +529,10 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
   var famSan = r2_(reg.thuany.filter(function (t) { return t.pessoa === 'Trindade' && t.valores[K] != null; })
     .reduce(function (s, t) { return s + t.valores[K]; }, 0));
   var pessoalThuXP = somaXP(K, function (x) { return norm_(x.categoria) === 'PESSOAL THUANY'; });
-  var inicial = r2_((famXP - famSan) / 2 + pessoalThuXP);
+  // gasto só do Trindade que a Thuany pagou: ele devolve o valor inteiro (desconta do repasse)
+  var soTri = r2_(reg.thuany.filter(function (t) { return t.pessoa === 'Só Trindade' && t.valores[K] != null; })
+    .reduce(function (s, t) { return s + t.valores[K]; }, 0));
+  var inicial = r2_((famXP - famSan) / 2 + pessoalThuXP - soTri);
   var chaveInv = ano + '-' + (mes < 10 ? '0' : '') + mes;
   var invs = cfg.investimentos || {};
   var investimento = invs[chaveInv] != null ? invs[chaveInv] : (cfg.investimentoPadrao || 0);
@@ -461,8 +580,10 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     MESES.forEach(function (m) { c = c.replace(new RegExp('\\b(DE\\s+)?' + m + '\\b', 'g'), ''); });
     return c.replace(/\s+/g, ' ').trim();
   };
-  function itensDoMes(k) {   // [{chave, nome, valor, categoria, parcelado}]
-    var m = {};
+  var memoItens = {};
+  function itensDoMes(k) {   // [{chave, nome, valor, categoria, parcelado}] (guardado: cada mês é montado uma vez só)
+    if (memoItens[k]) return memoItens[k];
+    var m = memoItens[k] = {};
     reg.xp.forEach(function (x) {
       if (x.k !== k || !fam[norm_(x.categoria)]) return;
       var c = chaveItem(x.nome || x.estab);
@@ -492,8 +613,31 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     }).sort(function (x, y) { return y.valor - x.valor; });
   }
 
-  // horizonte: até o último mês com parcela (mínimo 2, máximo 24)
+  // Parcelas da Thuany (família) pelo rótulo: muitas linhas param no último mês preenchido (ex.: "C&A 3x(nov-jan27)" só com NOV e DEZ).
+  // A partir do último mês preenchido, as parcelas que faltam até o total do rótulo repetem o último valor (mesma lógica da virada).
+  var projSan = {};   // kf -> [{nome, parcela, valor, categoria}]
+  var naAbaSeguinte = {};   // depois da virada a mesma compra continua na aba nova: lá ela já está escrita, não projeta de novo
+  reg.thuany.forEach(function (t) { naAbaSeguinte[t.ano + '|' + nomeChaveRotulo_(t.descricao)] = true; });
+  reg.thuany.forEach(function (t) {
+    if (t.pessoa !== 'Trindade') return;
+    if (naAbaSeguinte[(t.ano + 1) + '|' + nomeChaveRotulo_(t.descricao)]) return;
+    var tot = totalDoRotulo_(t.descricao); if (!tot) return;
+    var ks = Object.keys(t.valores).map(Number).sort(function (a, b) { return a - b; }); if (!ks.length) return;
+    var kU = ks[ks.length - 1], vU = t.valores[kU];
+    var n = parcelaDoRotulo_(t.descricao, kU, t.ano || deChave_(kU).ano);
+    if (!(n >= 1 && n <= tot)) n = ks.length <= tot ? ks.length : null;
+    if (n == null) return;
+    for (var q = 1; n + q <= tot; q++) {
+      var kq = somarMesChave_(kU, q);
+      if (kq <= K) continue;
+      (projSan[kq] = projSan[kq] || []).push({ nome: baseDoRotulo_(t.descricao), parcela: (n + q) + ' de ' + tot, valor: vU,
+        categoria: fam[norm_(t.categoria)] || 'COMPRAS', fonte: 'SAN', projetada: true });
+    }
+  });
+
+  // horizonte: até o último mês com parcela (mínimo 2, máximo 6 — mais que isso os números se encavalam no gráfico)
   var horizonte = 2;
+  Object.keys(projSan).forEach(function (k) { k = +k; var n = 0; for (var kk = K; kk < k; kk = somarMesChave_(kk, 1)) n++; horizonte = Math.max(horizonte, n); });
   reg.xp.forEach(function (x) {
     var p = lerParcela_(x.parcela);
     if (x.k === kBase && p && fam[norm_(x.categoria)]) horizonte = Math.max(horizonte, p.total - p.atual - distBase);
@@ -502,7 +646,7 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     if (t.pessoa !== 'Trindade') return;
     Object.keys(t.valores).forEach(function (k) { k = +k; if (k > K) { var n = 0; for (var kk = K; kk < k; kk = somarMesChave_(kk, 1)) n++; horizonte = Math.max(horizonte, n); } });
   });
-  horizonte = Math.min(horizonte, 24);
+  horizonte = Math.min(horizonte, 6);
   if (etapa === 'essencial') horizonte = 0;
   for (var a = 1; a <= horizonte; a++) {
     var kf = somarMesChave_(K, a), parcelas = [];
@@ -520,6 +664,7 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
           categoria: fam[norm_(t.categoria)] || 'COMPRAS', fonte: 'SAN' });
       }
     });
+    (projSan[kf] || []).forEach(function (p) { parcelas.push(p); });
     parcelas.sort(function (x, y) { return y.valor - x.valor; });
     var saz = sazonaisDe(kf);
     var tp = r2_(parcelas.reduce(function (s, p) { return s + p.valor; }, 0));
@@ -540,8 +685,11 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     thuany: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Meu' && t.valores[K] != null; })
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; })),
     mae: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Mãe' && t.valores[K] != null; })
+      .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; })),
+    soTrindade: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Só Trindade' && t.valores[K] != null; })
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; }))
   };
+  var pessoalTri = etapa === 'essencial' ? null : calcularPessoalTrindade_(reg, cfg, K, mesesAnt);
 
   if (etapa === 'essencial') {   // primeira resposta: sem compromissos, pessoais e subcategorias (vêm na segunda)
     grupos = grupos.map(function (g) { return { nome: g.nome, valor: g.valor, media: g.media, variacao: g.variacao, porItem: g.porItem, subs: null }; });
@@ -554,10 +702,59 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     variacaoMedia: media12 ? (total - media12) / media12 : null,
     variacaoAnoPassado: totalAnoPassado ? (total - totalAnoPassado) / totalAnoPassado : null,
     grupos: grupos, mudancas: mudancas, serie: serie,
-    repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, inicial: inicial,
+    repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, soTrindade: soTri, inicial: inicial,
       investimento: investimento, final: r2_(inicial - investimento) },
-    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais
+    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri
   };
+}
+
+/**
+ * Tela pessoal do Trindade: aba Pessoal Trindade (Nubank, dinheiro, Pix, Santander dele) + o que ele tem nas outras planilhas,
+ * lido de lá (nada é copiado): PESSOAL da ANO (taxas do XP vão para Taxas, o resto fica em "Cartão XP") e "Só Trindade" da Thuany.
+ */
+function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
+  var ENC = /MULTA|JUROS|\bIOF\b|ENCARGO|REFINANCIAMENTO|TARIFA|ANUIDADE/i;
+  function itensDe(k) {
+    var out = [];
+    (reg.pessoal || []).forEach(function (r) { if (r.k === k) out.push({ nome: r.desc, valor: r.valor, categoria: r.categoria || 'Sem categoria', evento: r.evento || '',
+      origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha }); });
+    reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') out.push({ nome: x.nome || x.estab, valor: x.valor,
+      categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: '', origem: 'XP', parcela: x.parcela, data: x.data }); });
+    reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) out.push({ nome: t.descricao, valor: t.valores[k],
+      categoria: 'Pago pela Thuany', evento: '', origem: 'SAN', parcela: '-', data: '' }); });
+    return out;
+  }
+  var atual = itensDe(K), hist = mesesAnt.map(itensDe);
+  var comDados = hist.filter(function (h) { return h.length; }).length;   // a aba começou agora: média só dos meses com dados
+  var porCat = {};
+  atual.forEach(function (it) { var c = porCat[it.categoria] = porCat[it.categoria] || { nome: it.categoria, valor: 0, itens: [] }; c.valor += it.valor; c.itens.push(it); });
+  hist.forEach(function (h) { h.forEach(function (it) { var c = porCat[it.categoria] = porCat[it.categoria] || { nome: it.categoria, valor: 0, itens: [] }; c.hist = (c.hist || 0) + it.valor; }); });
+  var categorias = Object.keys(porCat).map(function (n) {
+    var c = porCat[n]; c.valor = r2_(c.valor); c.media = comDados ? r2_((c.hist || 0) / comDados) : null; delete c.hist;
+    c.itens.sort(function (a, b) { return b.valor - a.valor; }); return c;
+  }).filter(function (c) { return c.valor > 0 || c.media; }).sort(function (a, b) { return b.valor - a.valor; });
+  var eventos = {};
+  atual.forEach(function (it) { if (!it.evento) return; var e = eventos[it.evento] = eventos[it.evento] || { nome: it.evento, total: 0, porCategoria: {} };
+    e.total += it.valor; e.porCategoria[it.categoria] = r2_((e.porCategoria[it.categoria] || 0) + it.valor); });
+  // parcelas que ainda vão cair (próximos 6 meses): linhas já gravadas para meses futuros (manual parcelado) e,
+  // para o Nubank, a projeção a partir da última fatura lançada (cada fatura traz só a parcela do mês)
+  var futuras = [], kNu = 0;
+  (reg.pessoal || []).forEach(function (r) { if (r.origem === 'NU' && r.k <= K && r.k > kNu) kNu = r.k; });
+  for (var a = 1; a <= 6; a++) {
+    var kf = somarMesChave_(K, a), lista = [];
+    (reg.pessoal || []).forEach(function (r) { if (r.k === kf) lista.push({ nome: r.desc, parcela: r.parcela, valor: r.valor, categoria: r.categoria, origem: r.origem }); });
+    (reg.pessoal || []).forEach(function (r) {
+      var p = lerParcela_(r.parcela); if (r.origem !== 'NU' || r.k !== kNu || !p) return;
+      var dist = 0; for (var kk = kNu; kk < kf; kk = somarMesChave_(kk, 1)) dist++;
+      if (p.atual + dist <= p.total) lista.push({ nome: r.desc, parcela: (p.atual + dist) + ' de ' + p.total, valor: r.valor, categoria: r.categoria, origem: 'NU', projetada: true });
+    });
+    if (lista.length) futuras.push({ ano: deChave_(kf).ano, mes: deChave_(kf).mes, total: r2_(lista.reduce(function (s, x) { return s + x.valor; }, 0)), itens: lista });
+  }
+  var total = r2_(atual.reduce(function (s, it) { return s + it.valor; }, 0));
+  var media = comDados ? r2_(hist.reduce(function (s, h) { return s + h.reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / comDados) : null;
+  return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias,
+    eventos: Object.keys(eventos).map(function (k) { eventos[k].total = r2_(eventos[k].total); return eventos[k]; }),
+    totalEventos: r2_(Object.keys(eventos).reduce(function (s, k) { return s + eventos[k].total; }, 0)), futuras: futuras };
 }
 
 // ---------------------------------------------------------------- leitura
@@ -565,31 +762,37 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
 /** dados = { ano, mes, etapa:'essencial'|'completo' } */
 function painel_(dados) {
   var t0 = Date.now(), ano = Number(dados.ano), mes = Number(dados.mes);
-  var cfg = lerConfig_();
+  var cfg = lerConfig_(), tCfg = Date.now() - t0;
   var r = obterRegistros_([ano - 2, ano - 1, ano]);   // 2 anos para trás: média de 12 meses e sazonais
   cfg.categoriasFamilia = r.familia;
   var t1 = Date.now();
   var p = calcularPainel_(r.reg, cfg, ano, mes, { etapa: dados.etapa || 'completo' });
+  var t2 = Date.now();
   p.situacao = situacaoDoMes_(ano, mes, cfg);
   p.repasseFeito = (cfg.repasses || {})[ano + '-' + (mes < 10 ? '0' : '') + mes] || null;
-  p.tempos = Object.assign({}, r.tempos, { calcular: Date.now() - t1, total: Date.now() - t0 });
+  p.tempos = Object.assign({}, r.tempos, { login: TEMPO_LOGIN, config: tCfg, calcular: t2 - t1, situacao: Date.now() - t2, total: Date.now() - t0 });
   return p;
 }
 
 // ---------------------------------------------------------------- memória (cache) das planilhas
-// As linhas lidas ficam guardadas 15 minutos no Apps Script. Toda gravação feita pelo app apaga a memória.
-var CACHE_SEGUNDOS = 900, CACHE_PEDACO = 90000;
+// As linhas lidas ficam guardadas 6 horas no Apps Script (o máximo do serviço). Toda gravação feita pelo app apaga a memória.
+// A chave leva os IDs das planilhas: trocar das cópias para as originais nunca mostra número da cópia.
+var CACHE_SEGUNDOS = 21600, CACHE_PEDACO = 90000;
+
+function idsPlanilhas_() { return String(prop_('ORCAMENTO_ID') || '').slice(-8) + String(prop_('THUANY_ID') || '').slice(-8); }
 
 function obterRegistros_(anos) {
   var tempos = { cache: true }, t = Date.now();
-  var chave = 'reg:' + anos.join(',') + ':' + versaoCache_();
+  var chave = 'reg:' + idsPlanilhas_() + ':' + anos.join(',') + ':' + versaoCache_();
   var guardado = lerCacheGrande_(chave);
   if (guardado) { tempos.lerMemoria = Date.now() - t; return { reg: guardado.reg, familia: guardado.familia, tempos: tempos }; }
   tempos.cache = false;
-  var reg = { xp: lerRegistrosXP_(anos), thuany: null };
+  var reg = { xp: lerRegistrosXP_(anos), thuany: null, pessoal: null };
   tempos.lerXP = Date.now() - t; t = Date.now();
   reg.thuany = lerRegistrosThuany_(anos);
   tempos.lerThuany = Date.now() - t; t = Date.now();
+  reg.pessoal = lerRegistrosPessoal_();
+  tempos.lerPessoal = Date.now() - t; t = Date.now();
   var familia = lerCategoriasFamilia_();
   gravarCacheGrande_(chave, { reg: reg, familia: familia });
   tempos.guardarMemoria = Date.now() - t;
@@ -624,22 +827,35 @@ function lerCacheGrande_(chave) {
 }
 
 /**
- * Quais arquivos do mês já foram lançados pelo app (lê a App_Itens).
- * Meses antes de "inicioApp" foram lançados à mão: contam como completos.
+ * Quais arquivos do mês já foram lançados pelo app (App_Itens) e o andamento da revisão (rascunho: "SAN 20/30").
+ * Meses antes de "inicioApp" foram lançados à mão: contam como completos. Fica na memória até o rascunho ou a App_Itens mudar.
  */
 function situacaoDoMes_(ano, mes, cfg) {
   var ini = String(cfg.inicioApp || '2026-12').split('-');
-  if (chaveMes_(ano, mes) < chaveMes_(+ini[0], +ini[1])) return { xp: true, san: true, deb: true, nu: null, antigo: true };
-  var s = { xp: false, san: false, deb: false, nu: null };
-  var det = detalhesDoMes_(ano, mes);
-  Object.keys(det).forEach(function (k) {
-    (det[k].itens || []).forEach(function (it) {
-      if (it.origem === 'XP') s.xp = true;
-      if (it.origem === 'SAN') s.san = true;
-      if (it.origem === 'DEB') s.deb = true;
-    });
-  });
+  if (chaveMes_(ano, mes) < chaveMes_(+ini[0], +ini[1])) return { xp: true, san: true, deb: true, nu: true, antigo: true };
+  var chave = chaveSituacao_(ano, mes), c = null;
+  try { c = CacheService.getScriptCache().get(chave); } catch (e) { }
+  if (c) { try { return JSON.parse(c); } catch (e) { } }
+  var l = lancadosNoApp_(ano, mes), s = { xp: l.XP, san: l.SAN, deb: l.DEB, nu: l.NU, progresso: null, lidos: {} };
+  var rasc = lerRascunho_(ano, mes);
+  if (rasc) {
+    s.progresso = rasc.progresso || null;
+    Object.keys(rasc.leituras || {}).forEach(function (f) { s.lidos[f] = true; });
+  }
+  try { CacheService.getScriptCache().put(chave, JSON.stringify(s), CACHE_SEGUNDOS); } catch (e) { }
   return s;
+}
+function chaveSituacao_(ano, mes) { return 'sit:' + idsPlanilhas_() + ':' + ano + '-' + mes + ':' + versaoCache_(); }
+function esquecerSituacao_(ano, mes) { try { CacheService.getScriptCache().remove(chaveSituacao_(ano, mes)); } catch (e) { } }
+
+/** Lista oficial com memória (invalidada a cada gravação, como os registros). */
+function categoriasOficiaisCache_() {
+  var k = 'cats:' + idsPlanilhas_() + ':' + versaoCache_(), c = null;
+  try { c = CacheService.getScriptCache().get(k); } catch (e) { }
+  if (c) { try { return JSON.parse(c); } catch (e) { } }
+  var l = lerCategoriasOficiais_();
+  try { CacheService.getScriptCache().put(k, JSON.stringify(l), CACHE_SEGUNDOS); } catch (e) { }
+  return l;
 }
 
 /** Só a lista oficial (Val_Unicos E2:E…), sem ler o dicionário inteiro. */
@@ -655,14 +871,20 @@ function lerCategoriasFamilia_() {
   return v.length ? v : CATEGORIAS_FAMILIA_PADRAO;
 }
 
+/**
+ * Leitura rápida, sem pedir a estrutura das tabelas ao Google (economiza ~1 s por planilha):
+ * a ANO tem dados de C a J a partir da linha 3; a Lançamentos tem o cabeçalho na linha 2 e dados de A a Q a partir da linha 3.
+ * Linhas fora da tabela (em branco, ou listas auxiliares à direita) não passam no filtro (mês/descrição/valor).
+ */
+var LINHA_DADOS = 3, LINHA_CAB_THUANY = 2;
+
 function lerRegistrosXP_(anos) {
-  var ss = planilhaOrcamento_(), tabs = tabelas_(ss), out = [];
+  var ss = planilhaOrcamento_(), out = [];
   anos.forEach(function (a) {
-    var t = tabs[nomesDoAno_(a).tabelaANO]; if (!t) return;
-    var L = linhasDeDados_(t); if (!L.qtd) return;
-    var sh = ss.getSheetByName(t.aba);
-    var v = sh.getRange(L.primeira, 3, L.qtd, 8).getValues();        // C..J
-    var vis = sh.getRange(L.primeira, 9, L.qtd, 2).getDisplayValues(); // I, J como aparecem
+    var sh = ss.getSheetByName(nomesDoAno_(a).abaANO); if (!sh) return;
+    var n = sh.getLastRow() - LINHA_DADOS + 1; if (n < 1) return;
+    var v = sh.getRange(LINHA_DADOS, 3, n, 8).getValues();        // C..J
+    var vis = sh.getRange(LINHA_DADOS, 9, n, 2).getDisplayValues(); // I, J como aparecem
     v.forEach(function (l, i) {
       var m = MESES.indexOf(norm_(l[0])); if (m < 0) return;
       var valor = numero_(l[4]); if (!isFinite(valor) || !valor) return;
@@ -674,25 +896,26 @@ function lerRegistrosXP_(anos) {
 }
 
 function lerRegistrosThuany_(anos) {
-  var ss = planilhaThuany_(), tabs = tabelas_(ss), out = [];
+  var ss = planilhaThuany_(), out = [], larg = 17;
   anos.forEach(function (a) {
-    var t = tabs[nomesDoAno_(a).tabelaThuany]; if (!t) return;
-    var L = linhasDeDados_(t); if (!L.qtd) return;
-    var sh = ss.getSheetByName(t.aba), larg = t.c1 - t.c0, proximaExiste = !!tabs[nomesDoAno_(a + 1).tabelaThuany];
-    var cab = sh.getRange(t.r0 + 1, 1, 1, larg).getValues()[0];
+    var sh = ss.getSheetByName(nomesDoAno_(a).abaThuany); if (!sh) return;
+    var n = sh.getLastRow() - LINHA_DADOS + 1; if (n < 1) return;
+    var proximaExiste = !!ss.getSheetByName(nomesDoAno_(a + 1).abaThuany);
+    var cab = sh.getRange(LINHA_CAB_THUANY, 1, 1, larg).getValues()[0];
     var colMes = {};   // índice da coluna -> chaveMes
     cab.forEach(function (h, c) {
+      if (c < 3) return;
       var m = String(h).trim().toUpperCase().match(/^([A-Z]{3})(\d{2})?$/);
       if (!m) return; var idx = MESES_ABREV.indexOf(m[1]); if (idx < 0) return;
       if (m[2] && proximaExiste) return;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
       colMes[c] = chaveMes_(m[2] ? 2000 + (+m[2]) : a, idx + 1);
     });
-    sh.getRange(L.primeira, 1, L.qtd, larg).getValues().forEach(function (l) {
+    sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l) {
       if (!l[0]) return;
       var valores = {}, tem = false;
       Object.keys(colMes).forEach(function (c) {
-        var n = l[c] === '' ? NaN : numero_(l[c]);
-        if (isFinite(n) && n) { valores[colMes[c]] = (valores[colMes[c]] || 0) + n; tem = true; }
+        var x = l[c] === '' ? NaN : numero_(l[c]);
+        if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true; }
       });
       if (tem) out.push({ ano: a, descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
     });
@@ -724,11 +947,11 @@ function inicio_(dados, email) {
   var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes, { etapa: 'essencial' });
   painel.situacao = situacaoDoMes_(deChave_(ref).ano, deChave_(ref).mes, cfg);
   painel.repasseFeito = (cfg.repasses || {})[deChave_(ref).ano + '-' + (deChave_(ref).mes < 10 ? '0' : '') + deChave_(ref).mes] || null;
-  painel.tempos = Object.assign({}, lido.tempos, { calcular: Date.now() - t1, total: Date.now() - t0 });
+  painel.tempos = Object.assign({}, lido.tempos, { login: TEMPO_LOGIN, calcular: Date.now() - t1, total: Date.now() - t0 });
   return {
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
     config: cfg,
-    categorias: lerCategoriasOficiais_(),
+    categorias: categoriasOficiaisCache_(),
     meses: lista.map(deChave_),
     ultimoLancado: deChave_(ultimo),
     proximoAEnviar: deChave_(proximo),
@@ -736,6 +959,8 @@ function inicio_(dados, email) {
   };
 }
 
+
+function nomeChaveRotulo_(d) { return String(d || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
 /** "Ar Condicionado Split (9 de 12)" -> "Ar Condicionado Split"; também "(de 1)". */
 function semParcelaNoNome_(nome) { return String(nome || '').replace(/\s*\((\d+\s*)?de\s*\d+\)\s*$/i, '').trim(); }

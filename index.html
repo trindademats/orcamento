@@ -4,24 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0F766E">
+<!-- o app tem modo dia e noite próprios: o navegador não deve escurecer a página por conta dele (Samsung Internet) -->
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
 <meta name="robots" content="noindex, nofollow">
-<title>Orçamento familiar</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Orçam. Familiar">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Orçamento Familiar</title>
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="app.css?v=0.4.0">
-<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="app.css?v=0.5.0">
 </head>
 <body>
 <div id="app"><div class="carregando" style="padding-top:30vh"><div class="roda"></div>Abrindo…</div></div>
-<script src="config.js?v=0.4.0"></script>
+<script src="config.js?v=0.5.0"></script>
 <script>
   // modo demonstração: sem API configurada ou com ?mock na URL
   if (/[?&]mock\b/.test(location.search) || !window.APP_CONFIG.API_URL) {
-    document.write('<script src="mock-engine.js?v=0.4.0"><\/script><script src="mock.js?v=0.4.0"><\/script>');
+    document.write('<script src="mock-engine.js?v=0.5.0"><\/script><script src="mock.js?v=0.5.0"><\/script>');
   } else {
     document.write('<script src="https://accounts.google.com/gsi/client" async defer><\/script>');
   }
+  if ('serviceWorker' in navigator) window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () { }); });
 </script>
-<script src="app.js?v=0.4.0"></script>
+<script src="app.js?v=0.5.0"></script>
 </body>
 </html>
