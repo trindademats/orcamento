@@ -72,6 +72,8 @@
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
     // ---- rascunho, desfazer, repasse, manutenção (modo demonstração)
     if (acao === 'situacaoRascunho') return demora(sitRasc());
+    if (acao === 'redefinir') { if (d.chave) rasc.decisoes[d.chave] = Object.assign({}, rasc.decisoes[d.chave] || {}, { pessoa: d.pessoa, categoria: d.categoria, evento: d.evento });
+      return demora({ ok: true, alcance: d.pessoa === 'Trindade' ? 'movido para a aba Pessoal Trindade' : 'movido para a ANO26' }, 500); }
     if (acao === 'confirmarLeitura') { var pd = pendentes[d.id]; if (!d.cancelar && pd) rasc.leituras[pd.fonte] = pd.leitura; return demora(sitRasc()); }
     if (acao === 'renomearCategoriaPessoal') { cfg.categoriasPessoais = cfg.categoriasPessoais.map(function (c) { return c === d.de ? d.para : c; }); return demora({ trocados: 3, config: cfg }); }
     if (acao === 'lerFonte' && /mesErrado/.test(location.search) && d.modo !== 'adicionar') {

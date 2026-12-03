@@ -86,7 +86,7 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 
 // ------------------------------------------------------------------ API
 
-var ACOES_QUE_GRAVAM = { lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
+var ACOES_QUE_GRAVAM = { redefinir: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
   parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1 };
 function api(acao, dados) {
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) limparCachePainel();
@@ -192,9 +192,14 @@ function carregarInicio(ref) {
   });
 }
 
+// Um mês só para o app inteiro: trocou em qualquer tela, vale para Painel, Lançamentos, Enviar e Manual.
+function definirMes(ref) {
+  S.ref = { ano: ref.ano, mes: ref.mes }; S.envioRef = S.ref;
+  S.lanc = null; S.fixos = null; S.rascSit = null; S.falhou = {};
+}
 function trocarMesPainel(ano, mes) {
   var ref = { ano: ano, mes: mes }, c = CACHE_PAINEL[chaveRef(ref)];
-  S.abertos = {}; S.compSel = 0; S.lanc = null;
+  S.abertos = {}; S.compSel = 0; definirMes(ref);
   if (c) { S.painel = c; S.ref = c.ref; render(); prefetchAnteriores(ref); return; }
   var t0 = Date.now();
   comCarga('Calculando ' + MESES[mes - 1].toLowerCase() + '…', api('painel', { ano: ano, mes: mes, etapa: 'essencial' })).then(function (p) {
@@ -249,6 +254,10 @@ function telaFalhou(chave) {
 
 function telaPainel() {
   var p = S.painel;
+  if (S.ref && !igual(p.ref, S.ref)) {   // o mês foi trocado em outra tela: o painel acompanha
+    if (!S.ocupado) setTimeout(function () { trocarMesPainel(S.ref.ano, S.ref.mes); }, 0);
+    return topo('Orçamento Familiar', nomeMes(S.ref), seletorMes('mesPainel', S.ref)) + '<div class="carregando"><div class="roda"></div>Calculando ' + MESES[S.ref.mes - 1].toLowerCase() + '…</div>';
+  }
   var h = topo('Orçamento Familiar', nomeMes(p.ref), seletorMes('mesPainel', p.ref));
   h += '<div class="chips">' + [['familia', 'Família'], ['trindade', 'Trindade'], ['thuany', 'Thuany']].map(function (c) {
     return '<button class="chip ' + (S.visao === c[0] ? 'ativo' : '') + '" data-a="visao" data-v="' + c[0] + '">' + c[1] + '</button>';
@@ -529,6 +538,7 @@ function itemLanc(i) {
       '<div class="chips peq rolar" style="margin-top:4px"><button class="chip" data-a="editarLanc" data-v="categoria">Mudar categoria</button>' +
       (i.destino === 'THUANY' ? '<button class="chip" data-a="editarLanc" data-v="pessoa">Mudar de quem é</button>' : '') +
       (i.destino === 'PESSOAL' ? '<button class="chip" data-a="editarLanc" data-v="evento">Evento</button>' : '') +
+      (i.destino !== 'THUANY' ? '<button class="chip" data-a="redefLanc">Mudar de quem é</button>' : '') +
       '<button class="chip" data-a="editarLanc" data-v="nome">Renomear</button></div></div>';
   }
   return h + '</div>';
@@ -813,8 +823,9 @@ function telaRevisao() {
   if (S.resultado) return h + telaResultado();
   h += caixaErro() + seloRascunho() + resultadoLeitura();
   if (r.lancados && r.lancados.length) h += '<div class="card" style="gap:0"><button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarLancados"><div class="meio"><b>' +
-    (r.mostrarLancados ? '▾ ' : '▸ ') + '✓ ' + r.lancados.length + ' já lançados</b><small>para tirar, use "Desfazer último lançamento" em Lançamentos</small></div><span class="valor">' + brl(soma(r.lancados)) + '</span></button>' +
-    (r.mostrarLancados ? r.lancados.map(function (i) { return '<div class="item">' + selo(i.origem || 'XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento || i.descricao) + '</b><small>' + esc(i.pessoa || '') + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '') + '</div>';
+    (r.mostrarLancados ? '▾ ' : '▸ ') + '✓ ' + r.lancados.length + ' já lançados</b><small>toque em Redefinir para mudar de quem é ou a categoria</small></div><span class="valor">' + brl(soma(r.lancados)) + '</span></button>' +
+    (r.mostrarLancados ? r.lancados.map(function (i, k) { return '<div class="item">' + selo(i.origem || 'XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento || i.descricao) + '</b><small>' + esc(pessoaDoItem(i)) + (i.categoria ? ' · ' + esc(rotuloCat(i.categoria)) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' +
+      '<button class="chip peq-chip" data-a="redefLancado" data-v="' + k + '">Redefinir</button></div>'; }).join('') : '') + '</div>';
   var xp = r.xp, th = r.thuany;
   var nSan = th ? th.itens.filter(function (i) { return i.origem === 'SAN' && i.situacao !== 'prevista'; }).length : 0,
     nDeb = th ? th.itens.filter(function (i) { return i.origem === 'DEB'; }).length : 0;
@@ -933,6 +944,51 @@ function revNu(i, k) {
       '<div class="info">Vai para a ANO com o selo NU e entra no rateio.</div>';
   } else if (i.pessoa === 'Thuany') h += '<div class="info">Vai para a ANO como PESSOAL THUANY: ela te repassa o valor inteiro.</div>';
   return h + '</div>';
+}
+/** De quem é um item da revisão ou da lista do mês. */
+function pessoaDoItem(i) {
+  if (i.pessoa) return i.pessoa;
+  var c = String(i.categoria || '').trim().toUpperCase();
+  return c === 'PESSOAL' ? 'Trindade' : c === 'PESSOAL THUANY' ? 'Thuany' : 'Família';
+}
+var ORIGEM_MOVEL = { NU: 1, MAN: 1, PIX: 1, SANTRI: 1 };
+/** Janela "Redefinir": de quem é + categoria (+ evento, se for gasto pessoal). alvo = { item, chave? | destino, ano, linha } */
+function abrirRedefinir(alvo) {
+  var i = alvo.item, daThuany = alvo.destino === 'THUANY' || i.origem === 'SAN' || i.origem === 'DEB';
+  S.redef = { alvo: alvo, pessoa: pessoaDoItem(i), categoria: i.categoria && !/^PESSOAL/i.test(String(i.categoria).trim()) ? String(i.categoria).trim() : '', evento: i.evento || '',
+    opcoes: daThuany ? ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'] : ['Família', 'Trindade', 'Thuany'] };
+  desenharRedefinir();
+}
+function desenharRedefinir() {
+  var d = S.redef, i = d.alvo.item, origem = i.origem || (d.alvo.destino === 'PESSOAL' ? 'MAN' : 'XP');
+  var pessoalAba = d.pessoa === 'Trindade' && (d.alvo.destino === 'PESSOAL' || ORIGEM_MOVEIS(origem)) && !(d.alvo.destino === 'THUANY' || origem === 'SAN' || origem === 'DEB');
+  var corpo = '<div class="chips rolar" id="rd-pessoa">' + d.opcoes.map(function (p) { return '<button class="chip ' + (p === d.pessoa ? 'ativo' : '') + '" data-a="redefPessoa" data-v="' + p + '">' + (p === 'Trindade' && origem === 'NU' ? 'Meu' : p) + '</button>'; }).join('') + '</div>';
+  if (d.pessoa === 'Família') corpo += '<label class="campo">Categoria da família<select id="rd-cat">' + opcoesCategorias(catsFam(d.categoria), 'Escolher categoria') + '</select></label>';
+  if (pessoalAba) corpo += '<div class="duas"><label class="campo">Categoria pessoal<select id="rd-cat">' + opcoesPessoais(d.categoria, 'Escolher categoria') + '</select></label>' +
+    '<label class="campo">Evento<select id="rd-ev">' + opcoesEventos(d.evento) + '</select></label></div>';
+  var aviso = '';
+  if ((d.alvo.destino === 'XP' || (!d.alvo.destino && origem === 'XP')) && !ORIGEM_MOVEIS(origem))
+    aviso = 'Item da fatura XP: categoria e "de quem é" ficam no dicionário (Val_Unicos), então a mudança vale para todas as compras deste estabelecimento. Trindade = PESSOAL; Thuany = PESSOAL THUANY.';
+  else if (pessoalAba && d.alvo.destino !== 'PESSOAL' && pessoaDoItem(i) !== 'Trindade') aviso = 'Sai da família (aba ANO) e vai para a sua aba Pessoal Trindade.';
+  else if (!pessoalAba && (d.alvo.destino === 'PESSOAL' || (pessoaDoItem(i) === 'Trindade' && ORIGEM_MOVEIS(origem)))) aviso = 'Sai da sua aba Pessoal Trindade e vai para a família (aba ANO), com o selo ' + (origem === 'NU' ? 'NU' : origem === 'SANTRI' ? 'SAN·TRI' : 'MAN') + '.';
+  else if (d.pessoa === 'Trindade') aviso = 'Só do Trindade, pago pela Thuany: desconta o valor inteiro do repasse.';
+  folha('<h3>Redefinir · ' + esc(i.nome || i.estabelecimento || i.descricao) + '</h3><span class="suave" style="font-size:13px">' + brl(i.valor) + '</span>' + corpo +
+    (aviso ? '<span class="suave" style="font-size:12px;line-height:1.45">' + aviso + '</span>' : '') +
+    '<button class="botao" data-a="salvarRedef">Salvar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+}
+function ORIGEM_MOVEIS(o) { return !!ORIGEM_MOVEL[o]; }
+function catsFam(c) { return c && (S.categorias || []).indexOf(c) >= 0 ? c : ''; }
+function salvarRedefinir() {
+  var d = S.redef, cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev');
+  var dados = Object.assign({ pessoa: d.pessoa, categoria: cat ? cat.value : '', evento: ev ? ev.value : null, origem: d.alvo.item.origem || '' },
+    d.alvo.chave ? { chave: d.alvo.chave, revAno: d.alvo.revAno, revMes: d.alvo.revMes } : { destino: d.alvo.destino, ano: d.alvo.ano, linha: d.alvo.linha });
+  if (cat && !cat.value) { toast('Escolha a categoria.'); return; }
+  fecharFolha();
+  comCarga('Mudando…', api('redefinir', dados)).then(function (r) {
+    toast('Feito · ' + (r && r.alcance || ''));
+    S.lanc = null; S.redef = null;
+    if (d.alvo.chave && S.rev) abrirRevisao(true); else render();
+  }, function () { });
 }
 function nucleo(desc) { return String(desc).replace(/^Pix\s*·\s*/i, '').replace(/\s*\(débito\)\s*$/i, '').trim(); }
 
@@ -1168,7 +1224,7 @@ var ACOES = {
   aba: function (el) {
     if (S.aba === 'revisao') salvarRascunho();
     var de = S.aba, para = el.getAttribute('data-v');
-    if ((para === 'enviar' || para === 'manual') && ['enviar', 'manual', 'revisao'].indexOf(de) < 0) { S.envioRef = S.ref; S.fixos = null; }   // abre no mês do painel
+    S.envioRef = S.ref;   // um mês só para o app inteiro
     S.aba = para; S.falhou = {}; S.erro = null; if (S.aba === 'enviar') S.rascSit = null; if (S.aba !== 'revisao') S.resultado = null; if (S.aba === 'lancamentos') S.lancFiltro.grupo = null; render(); window.scrollTo(0, 0); },
   tema: function () { S.tema = temaEfetivo() === 'noite' ? 'dia' : 'noite'; gravarLocal('tema', S.tema); aplicarTema(); render(); },
   temaFixo: function (el) { S.tema = el.getAttribute('data-v'); gravarLocal('tema', S.tema); aplicarTema(); render(); },
@@ -1195,6 +1251,11 @@ var ACOES = {
       S.lanc = null; S.rascSit = null; render();
     }, function () { });
   },
+  redefLancado: function (el) { var r = S.rev, i = r.lancados[+el.getAttribute('data-v')]; abrirRedefinir({ item: i, chave: i.chave, revAno: r.ano, revMes: r.mes }); },
+  redefLanc: function () { var i = S.lanc.itens.filter(function (x) { return x.id === S.lancAberto; })[0]; if (i) abrirRedefinir({ item: i, destino: i.destino, ano: S.ref.ano, linha: i.linha }); },
+  redefPessoa: function (el) { var cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev'); if (ev) S.redef.evento = ev.value;
+    var p = el.getAttribute('data-v'); if (p !== S.redef.pessoa) { S.redef.pessoa = p; S.redef.categoria = ''; } else if (cat) S.redef.categoria = cat.value; desenharRedefinir(); },
+  salvarRedef: salvarRedefinir,
   nada: function () { },
   tentarDeNovo: function (el) { delete S.falhou[el.getAttribute('data-v')]; S.erro = null; render(); },
   limparGrupo: function () { S.lancFiltro.grupo = null; render(); },
@@ -1410,7 +1471,7 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
 var MUDANCAS = {
   mesPainel: function (el) { var p = el.value.split('-'); trocarMesPainel(+p[0], +p[1]); },
   mesLanc: function (el) { var p = el.value.split('-'); S.lanc = null; trocarMesPainel(+p[0], +p[1]); },
-  mesEnvio: function (el) { var p = el.value.split('-'); S.envioRef = { ano: +p[0], mes: +p[1] }; S.fixos = null; S.rascSit = null; S.falhou = {}; render(); },
+  mesEnvio: function (el) { var p = el.value.split('-'); definirMes({ ano: +p[0], mes: +p[1] }); render(); },
   arquivo: aoEscolherArquivo,
   revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
   revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },

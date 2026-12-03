@@ -304,3 +304,5 @@ select { appearance: auto; }
 .rev-item.listra, .item.listra { background: var(--listra); }
 .card > .rev-item, .card > .item { padding-left: 10px; padding-right: 10px; margin-left: -10px; margin-right: -10px; border-radius: 10px; }
 .card > .rev-item.pendente { margin-left: 0; margin-right: 0; }
+
+.item .peq-chip { padding: 4px 10px; min-height: 28px; font-size: 12px; flex: none; margin-left: 6px; }

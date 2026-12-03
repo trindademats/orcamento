@@ -890,7 +890,7 @@ function lerRegistrosXP_(anos) {
       var m = MESES.indexOf(norm_(l[0])); if (m < 0) return;
       var valor = numero_(l[4]); if (!isFinite(valor) || !valor) return;
       out.push({ k: chaveMes_(a, m + 1), data: dataDaCelula_(l[1]), estab: String(l[2]).trim(), valor: valor,
-        parcela: String(l[5] || '-'), nome: String(vis[i][0] || '').trim(), categoria: String(vis[i][1] || '').trim() });
+        parcela: String(l[5] || '-'), nome: String(vis[i][0] || '').trim(), categoria: String(vis[i][1] || '').trim(), portador: String(l[3] || '').trim() });
     });
   });
   return out;
