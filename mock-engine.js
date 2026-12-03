@@ -742,9 +742,10 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   (reg.pessoal || []).forEach(function (r) { if (r.origem === 'NU' && r.k <= K && r.k > kNu) kNu = r.k; });
   for (var a = 1; a <= 6; a++) {
     var kf = somarMesChave_(K, a), lista = [];
-    (reg.pessoal || []).forEach(function (r) { if (r.k === kf) lista.push({ nome: r.desc, parcela: r.parcela, valor: r.valor, categoria: r.categoria, origem: r.origem }); });
+    var reais = {};   // parcelas que já estão lançadas no mês kf: não entram de novo como previstas
+    (reg.pessoal || []).forEach(function (r) { if (r.k === kf) { lista.push({ nome: r.desc, parcela: r.parcela, valor: r.valor, categoria: r.categoria, origem: r.origem }); reais[norm_(r.desc)] = true; } });
     (reg.pessoal || []).forEach(function (r) {
-      var p = lerParcela_(r.parcela); if (r.origem !== 'NU' || r.k !== kNu || !p) return;
+      var p = lerParcela_(r.parcela); if (r.origem !== 'NU' || r.k !== kNu || !p || reais[norm_(r.desc)]) return;
       var dist = 0; for (var kk = kNu; kk < kf; kk = somarMesChave_(kk, 1)) dist++;
       if (p.atual + dist <= p.total) lista.push({ nome: r.desc, parcela: (p.atual + dist) + ' de ' + p.total, valor: r.valor, categoria: r.categoria, origem: 'NU', projetada: true });
     });

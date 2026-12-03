@@ -297,3 +297,10 @@ select { appearance: auto; }
 /* leitura: emenda entre prints */
 .tabela-leitura tr.emenda td { color: var(--suave); }
 .tag-evento { background: var(--trilho); color: var(--texto); border-radius: 6px; padding: 1px 6px; font-size: 11px; white-space: nowrap; }
+
+/* revisão: fundo alternado */
+:root, [data-tema="dia"] { --listra: #F1F3F5; }
+[data-tema="noite"] { --listra: #1F2340; }
+.rev-item.listra, .item.listra { background: var(--listra); }
+.card > .rev-item, .card > .item { padding-left: 10px; padding-right: 10px; margin-left: -10px; margin-right: -10px; border-radius: 10px; }
+.card > .rev-item.pendente { margin-left: 0; margin-right: 0; }

@@ -8,11 +8,12 @@ var MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho'
 var MES3 = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 var NB = ' ';
 
+function envioVazio() { return { csv: null, pdf: null, prints: [], nu: null, maisPrints: [] }; }   // um só lugar: a tela Enviar conta com todos estes campos
 var S = {
   token: null, usuario: null, config: null, categorias: [], meses: [], painel: null,
   ref: null, aba: 'painel', visao: 'familia', abertos: {}, compSel: 0,
   lanc: null, lancFiltro: { origem: 'Todos', pessoa: 'Todas' }, lancAberto: null,
-  envio: { csv: null, pdf: null, prints: [], nu: null, maisPrints: [] }, envioRef: null, rev: null, resultado: null,
+  envio: envioVazio(), envioRef: null, rev: null, resultado: null,
   fixos: null, manual: { quemPagou: 'Trindade', pessoa: 'Família', forma: 'Dinheiro', parcelas: 1 },
   tema: lerLocal('tema') || 'auto', ocupado: null, erro: null
 };
@@ -233,6 +234,16 @@ function nav() {
 }
 function caixaCarga() { return '<div class="carregando"><div class="roda"></div>' + esc(S.ocupado) + '</div>'; }
 function caixaErro() { return S.erro ? '<div class="erro-box">' + esc(S.erro) + '</div>' : ''; }
+// Telas que carregam sozinhas ao abrir: se o servidor der erro, mostram o erro e um botão, em vez de pedir de novo sem parar.
+S.falhou = {};
+function carregarUmaVez(chave, msg, promessa, aoChegar) {
+  setTimeout(function () {
+    comCarga(msg, promessa()).then(function (x) { delete S.falhou[chave]; aoChegar(x); render(); }, function (e) { S.falhou[chave] = e.message || String(e); render(); });
+  }, 0);
+}
+function telaFalhou(chave) {
+  return '<div class="erro-box">Não consegui carregar: ' + esc(S.falhou[chave]) + '</div><button class="botao" data-a="tentarDeNovo" data-v="' + chave + '">Tentar de novo</button>';
+}
 
 // ------------------------------------------------------------------ painel
 
@@ -461,7 +472,8 @@ function carregarLanc() {
 function origemFiltro(i) { return { XP: 'XP', SAN: 'Santander', DEB: 'Débito', MAN: 'Manual', PIX: 'Manual', SANTRI: 'Manual', FIX: 'Manual', NU: 'Nubank' }[i.origem] || 'XP'; }
 function telaLancamentos() {
   var h = topo('Lançamentos', nomeMes(S.ref), seletorMes('mesLanc', S.ref));
-  if (!S.lanc && !S.ocupado) { setTimeout(carregarLanc, 0); return h + '<div class="carregando"><div class="roda"></div>Lendo os lançamentos…</div>'; }
+  if (!S.lanc && S.falhou.lanc) return h + telaFalhou('lanc');
+  if (!S.lanc && !S.ocupado) { var rl = S.ref; carregarUmaVez('lanc', 'Lendo os lançamentos…', function () { return api('lancamentos', { ano: rl.ano, mes: rl.mes }); }, function (x) { S.lanc = x; }); return h + '<div class="carregando"><div class="roda"></div>Lendo os lançamentos…</div>'; }
   if (S.ocupado) return h + caixaCarga();
   var f = S.lancFiltro;
   h += caixaErro();
@@ -552,7 +564,8 @@ function telaEnviar() {
   var r = S.envioRef || S.ref, e = S.envio, debMes = somarMes(r, -1);
   var h = topo('Enviar', nomeMes(r), seletorMes('mesEnvio', r, [S.proximo]));
   if (!S.rascSit || !igual(S.rascSit.ref, r)) {
-    if (!S.ocupado) setTimeout(function () { comCarga('Conferindo o que já foi enviado…', api('situacaoRascunho', { ano: r.ano, mes: r.mes })).then(function (x) { x.ref = r; S.rascSit = x; render(); }, function () { }); }, 0);
+    if (S.falhou.enviar) return h + telaFalhou('enviar');
+    if (!S.ocupado) carregarUmaVez('enviar', 'Conferindo o que já foi enviado…', function () { return api('situacaoRascunho', { ano: r.ano, mes: r.mes }); }, function (x) { x.ref = r; S.rascSit = x; });
     return h + '<div class="carregando"><div class="roda"></div>Conferindo o que já foi enviado…</div>';
   }
   if (S.ocupado) return h + caixaCarga();
@@ -671,7 +684,7 @@ function lerFontes() {
   if (e.prints.length) ler('DEB', 'Lendo ' + e.prints.length + ' print(s) do extrato…', { imagens: e.prints, nome: e.prints.length + ' prints' });
   if (e.maisPrints.length) ler('DEB', 'Lendo ' + e.maisPrints.length + ' print(s) novo(s) e juntando com os anteriores…', { imagens: e.maisPrints, modo: 'adicionar' });
   passos.then(function () {
-    S.envio = { csv: null, pdf: null, prints: [], nu: null, maisPrints: [] }; S.rascSit = null;
+    S.envio = envioVazio(); S.rascSit = null;
     if (salvos) toast('Leitura salva. Agora é só revisar.');
     render();
   }, function () { render(); });
@@ -725,7 +738,9 @@ var TIMER_RASC = null;
 function mudouItem(i) {
   if (!i || !i.chave) return;
   S.revSujo = S.revSujo || {};
-  S.revSujo[i.chave] = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar, evento: i.evento };
+  var d = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar };
+  if (i.eventoManual) { d.evento = i.evento; d.eventoManual = true; }   // o evento só é salvo quando você mexe na caixa do evento
+  S.revSujo[i.chave] = d;
   S.revSalvando = 'pendente';
   clearTimeout(TIMER_RASC); TIMER_RASC = setTimeout(salvarRascunho, 1500);
 }
@@ -944,7 +959,7 @@ function lancarRev(soConcluir) {
   salvarRascunho().then(function () {
     return comCarga('Gravando nas planilhas…', api('lancarRevisao', dados));
   }).then(function (res) {
-    S.envio = { csv: null, pdf: null, prints: [] }; S.rascSit = null;
+    S.envio = envioVazio(); S.rascSit = null;
     if (dados.concluir) { S.resultado = res; render(); window.scrollTo(0, 0); }
     else { toast((res.gravadas || []).length + ' itens lançados. O resto continua no rascunho.'); abrirRevisao(true); }
   }).catch(function () { });
@@ -972,7 +987,8 @@ function telaResultado() {
 function telaManual() {
   var r = S.envioRef || S.ref;
   var h = topo('Lançamentos manuais', nomeMes(r), seletorMes('mesEnvio', r, [S.proximo]));
-  if (!S.fixos && !S.ocupado) { setTimeout(function () { comCarga('Conferindo as contas fixas…', api('fixosDoMes', { ano: r.ano, mes: r.mes })).then(function (f) { S.fixos = f; render(); }); }, 0); return h + '<div class="carregando"><div class="roda"></div>Conferindo as contas fixas…</div>'; }
+  if (!S.fixos && S.falhou.fixos) return h + telaFalhou('fixos');
+  if (!S.fixos && !S.ocupado) { carregarUmaVez('fixos', 'Conferindo as contas fixas…', function () { return api('fixosDoMes', { ano: r.ano, mes: r.mes }); }, function (f) { S.fixos = f; }); return h + '<div class="carregando"><div class="roda"></div>Conferindo as contas fixas…</div>'; }
   if (S.ocupado) return h + caixaCarga();
   h += caixaErro();
   var f = S.fixos, faltam = f.fixos.filter(function (x) { return !x.lancado; });
@@ -1118,7 +1134,6 @@ function telaAjustes() {
   // planilhas
   h += '<div class="card">' + cab('Planilhas', 'manutenção (simula antes de aplicar)', true) +
     linha('Conferir o dicionário', 'Val_Unicos: nome/categoria de cada chave no lugar certo', '<button class="botao sec peq" data-a="conferirDic">Conferir</button>') +
-    linha('Parte A', 'repasse pela lista da família e Relatorio lendo o ano escolhido', '<button class="botao sec peq" data-a="parteA">Ver</button>') +
     linha('Virada para ' + (new Date().getFullYear() + 1), 'cria ANO' + String(new Date().getFullYear() + 1).slice(2) + ' e Lançamentos' + String(new Date().getFullYear() + 1).slice(2) + ' com as parcelas que continuam', '<button class="botao sec peq" data-a="virada">Ver</button>') + '</div>';
   // desempenho
   h += '<div class="card">' + cab('Desempenho', 'tempo de cada abertura, em segundos', true) + ((S.tempos || []).length ? S.tempos.map(function (t) {
@@ -1154,7 +1169,7 @@ var ACOES = {
     if (S.aba === 'revisao') salvarRascunho();
     var de = S.aba, para = el.getAttribute('data-v');
     if ((para === 'enviar' || para === 'manual') && ['enviar', 'manual', 'revisao'].indexOf(de) < 0) { S.envioRef = S.ref; S.fixos = null; }   // abre no mês do painel
-    S.aba = para; S.erro = null; if (S.aba === 'enviar') S.rascSit = null; if (S.aba !== 'revisao') S.resultado = null; if (S.aba === 'lancamentos') S.lancFiltro.grupo = null; render(); window.scrollTo(0, 0); },
+    S.aba = para; S.falhou = {}; S.erro = null; if (S.aba === 'enviar') S.rascSit = null; if (S.aba !== 'revisao') S.resultado = null; if (S.aba === 'lancamentos') S.lancFiltro.grupo = null; render(); window.scrollTo(0, 0); },
   tema: function () { S.tema = temaEfetivo() === 'noite' ? 'dia' : 'noite'; gravarLocal('tema', S.tema); aplicarTema(); render(); },
   temaFixo: function (el) { S.tema = el.getAttribute('data-v'); gravarLocal('tema', S.tema); aplicarTema(); render(); },
   visao: function (el) { S.visao = el.getAttribute('data-v'); render(); },
@@ -1181,6 +1196,7 @@ var ACOES = {
     }, function () { });
   },
   nada: function () { },
+  tentarDeNovo: function (el) { delete S.falhou[el.getAttribute('data-v')]; S.erro = null; render(); },
   limparGrupo: function () { S.lancFiltro.grupo = null; render(); },
   filtroOrigem: function (el) { S.lancFiltro.origem = el.getAttribute('data-v'); render(); },
   filtroPessoa: function (el) { S.lancFiltro.pessoa = el.getAttribute('data-v'); render(); },
@@ -1221,7 +1237,7 @@ var ACOES = {
   mostrarNuProntos: function () { S.rev.mostrarNuProntos = !S.rev.mostrarNuProntos; render(); },
   revNuPessoa: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; if (i.pessoa !== p[1]) { i.pessoa = p[1]; i.categoria = ''; i.mexido = true; } mudouItem(i); render(); },
   revPessoa: function (el) { var p = el.getAttribute('data-v').split(':'); var i = S.rev.thuany.itens[+p[0]]; i.pessoa = p[1]; mudouItem(i); render(); },
-  lancarRev: lancarRev,
+  lancarRev: function () { lancarRev(false); },   // (o clique passaria o botão como 1º argumento e viraria "só concluir")
   irPendente: function () {
     var el = document.querySelector('.rev-item.pendente'); if (!el) return;
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -1394,11 +1410,11 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
 var MUDANCAS = {
   mesPainel: function (el) { var p = el.value.split('-'); trocarMesPainel(+p[0], +p[1]); },
   mesLanc: function (el) { var p = el.value.split('-'); S.lanc = null; trocarMesPainel(+p[0], +p[1]); },
-  mesEnvio: function (el) { var p = el.value.split('-'); S.envioRef = { ano: +p[0], mes: +p[1] }; S.fixos = null; S.rascSit = null; render(); },
+  mesEnvio: function (el) { var p = el.value.split('-'); S.envioRef = { ano: +p[0], mes: +p[1] }; S.fixos = null; S.rascSit = null; S.falhou = {}; render(); },
   arquivo: aoEscolherArquivo,
   revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
   revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },
-  revNu: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; i[p[1]] = el.value; i.mexido = true; mudouItem(i); render(); },
+  revNu: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; i[p[1]] = el.value; i.mexido = true; if (p[1] === 'evento') i.eventoManual = true; mudouItem(i); render(); },
   revLembrar: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.lembrar = el.checked; mudouItem(i); },
   cfgNum: function (el) { var n = lerValor(el.value); if (!(n >= 0)) { toast('Valor inválido'); return; } var o = {}; o[el.getAttribute('data-v')] = n; salvarCfg(o); },
   cfgInvMes: function (el) {
@@ -1425,6 +1441,18 @@ if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListen
 
 // ------------------------------------------------------------------ desenho
 
+/** Revisão: em cada quadro, um item com fundo cinza leve e o seguinte sem fundo, alternando (fica mais fácil seguir a linha). */
+function listrar(raiz) {
+  raiz.querySelectorAll('.card').forEach(function (c) {
+    var n = 0;
+    Array.prototype.forEach.call(c.children, function (el) {
+      if (!el.classList.contains('rev-item') && !el.classList.contains('item')) return;
+      if (el.tagName === 'BUTTON') return;   // cabeçalho clicável das seções que abrem e fecham
+      el.classList.toggle('listra', n % 2 === 0); n++;
+    });
+  });
+}
+
 function render() {
   aplicarTema();
   var app = document.getElementById('app');
@@ -1436,6 +1464,7 @@ function render() {
   var estreita = S.aba !== 'painel';
   app.className = 'com-nav';
   app.innerHTML = nav() + '<main class="tela' + (estreita ? ' estreita' : '') + '">' + (telas[S.aba] || telaPainel)() + '</main>';
+  if (S.aba === 'revisao') listrar(app);
 }
 
 aplicarTema();
