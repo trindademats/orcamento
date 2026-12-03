@@ -329,3 +329,42 @@ body.arrastando .envio { border-style: dashed; }
 .problema-coleta .botao { align-self: flex-start; }
 [data-tema="noite"] .problema-coleta { background: #3a2f12; color: #f3d98a; }
 [data-tema="noite"] .problema-coleta pre { background: #2a220d; color: #f6e6b8; }
+
+/* etapas por fonte na tela Enviar (0.5.5): lido → revisão → lançado */
+.tit-envio { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pilula { font-size: 11.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.pilula.cinza { background: var(--trilho); color: var(--suave); }
+.pilula.amarela { background: #FFF1CC; color: #7A5200; }
+.pilula.azul { background: #DCEBFF; color: #0B4A8F; }
+.pilula.verde { background: #DCF5E6; color: #11683A; }
+[data-tema="noite"] .pilula.amarela { background: #43360F; color: #F5D27A; }
+[data-tema="noite"] .pilula.azul { background: #14304F; color: #A9CDF7; }
+[data-tema="noite"] .pilula.verde { background: #123A25; color: #8FE0B0; }
+.envio.lido.fase-revisar { border-color: #E0A92B; }
+.envio.lido.fase-lancar { border-color: #3D83D6; }
+.envio.lido.fase-concluido { border-color: #16C25B; }
+.etapas { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; margin-top: 6px; }
+.etapa { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 9px; background: var(--campo); border: 1px solid var(--linha); font-size: 12px; color: var(--suave); line-height: 1.35; }
+.etapa b { font-size: 13px; color: var(--texto); }
+.etapa.ok, .etapa.pe, .etapa.az { border-color: transparent; }
+.etapa.ok { background: #E6F7EC; } .etapa.ok b { color: #11683A; }
+.etapa.pe { background: #FFF4D6; } .etapa.pe b { color: #7A5200; }
+.etapa.az { background: #E3EFFF; } .etapa.az b { color: #0B4A8F; }
+[data-tema="noite"] .etapa.ok { background: #12301F; } [data-tema="noite"] .etapa.ok b { color: #8FE0B0; }
+[data-tema="noite"] .etapa.pe { background: #382D10; } [data-tema="noite"] .etapa.pe b { color: #F5D27A; }
+[data-tema="noite"] .etapa.az { background: #132A45; } [data-tema="noite"] .etapa.az b { color: #A9CDF7; }
+.etapa .botao { align-self: flex-start; margin-top: 4px; }
+.barra-et { display: block; height: 4px; border-radius: 2px; background: rgba(0,0,0,.08); overflow: hidden; margin: 2px 0; }
+.barra-et i { display: block; height: 100%; background: #E0A92B; }
+.resumo-envio { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1.5px solid var(--linha); }
+.resumo-envio.pil-amarela { border-color: #E0A92B; } .resumo-envio.pil-azul { border-color: #3D83D6; } .resumo-envio.pil-verde { border-color: #16C25B; }
+.resumo-envio small { font-size: 12.5px; color: var(--suave); }
+@media (max-width: 560px) {
+  .envio.lido { align-items: flex-start; }
+  .etapas { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .etapa { padding: 6px 7px; font-size: 11px; }
+  .etapa b { font-size: 12px; }
+  .etapa .botao { padding: 6px 10px; }
+}
+.etapa i.so-pc { font-style: normal; }
+@media (max-width: 560px) { .etapa i.so-pc { display: none; } }

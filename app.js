@@ -645,23 +645,30 @@ function telaEnviar() {
   var sit = S.rascSit.fontes, lanc = S.rascSit.lancadosApp || {};
   h += '<div style="font-size:13px" class="suave">Mês de referência <b style="color:var(--texto)">' + MESES[r.mes - 1].toLowerCase() + '/' + r.ano + '</b>: faturas que vencem em ' + MESES[r.mes - 1].toLowerCase() +
     ' e débitos feitos em <b style="color:var(--texto)">' + MESES[debMes.mes - 1].toLowerCase() + '</b>. Cada arquivo é lido uma vez e fica salvo; a revisão continua de onde parou.</div>';
+  var NOMES = { XP: 'XP', SAN: 'Santander', DEB: 'Débitos', NU: 'Nubank' };
+  var est = {};
+  ['XP', 'SAN', 'DEB', 'NU'].forEach(function (f) { est[f] = estadoFonte(f, sit[f], lanc[f], (S.rascSit.progresso || {})[f]); });
+  h += resumoEnvio(est, NOMES);
   // id = campo do envio; fonte = XP/SAN/DEB/NU
   var caixa = function (id, fonte, cor, corT, ico, tit, sub, escolhido, aceita, multi) {
-    var lido = sit[fonte], lancado = lanc[fonte];
+    var st = est[fonte], lido = sit[fonte];
     var input = function (dv, extra) { return '<input type="file" class="oculto" data-c="arquivo" data-v="' + dv + '" accept="' + aceita + '"' + (multi ? ' multiple' : '') + (extra || '') + '>'; };
-    var feito = (lido || lancado) && !escolhido;
-    var linha3;
-    if (escolhido) linha3 = '<span class="arq">' + esc(escolhido) + '</span><small style="color:var(--marca);font-weight:600">' + (lido ? 'vai substituir a leitura salva' : 'pronto para ler') + '</small>';
-    else if (lido) linha3 = '<span class="arq ok">✓ já enviado ' + esc(quandoCurto(lido.quando)) + '</span><small>' + esc(lido.resumo || '') + '</small>';
-    else if (lancado) linha3 = '<span class="arq ok">✓ já lançado neste mês</span>';
-    else linha3 = '<small style="color:var(--marca);font-weight:600">Toque para escolher</small>';
-    var abre = (feito ? '<div class="envio lido"' : '<label class="envio"') + ' data-fonte="' + fonte + '"';
+    var feito = st.fase !== 'enviar' && !escolhido;
+    var PILULA = { enviar: ['cinza', 'Falta enviar'], revisar: ['amarela', 'Falta revisar'], lancar: ['azul', 'Falta lançar'], concluido: ['verde', 'Concluído'] };
+    var pil = escolhido ? ['azul', 'Pronto para ler'] : PILULA[st.fase];
+    var abre = (feito ? '<div class="envio lido fase-' + st.fase + '"' : '<label class="envio"') + ' data-fonte="' + fonte + '"';
     var fecha = feito ? '</div>' : '</label>';
-    var hBox = abre + ' style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small>' + (feito ? '<i class="ok-ico">✓</i>' : '') + '</span>' +
-      '<span class="meio"><b>' + tit + '</b><small>' + sub + '</small>' + linha3;
+    var hBox = abre + ' style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small>' +
+      (feito && st.fase === 'concluido' ? '<i class="ok-ico">✓</i>' : '') + '</span>' +
+      '<span class="meio"><span class="tit-envio"><b>' + tit + '</b><span class="pilula ' + pil[0] + '">' + pil[1] + '</span></span><small>' + sub + '</small>';
+    if (escolhido) hBox += '<span class="arq">' + esc(escolhido) + '</span><small style="color:var(--marca);font-weight:600">' + (lido ? 'vai substituir a leitura salva' : 'pronto para ler') + '</small>';
+    else if (!feito) hBox += '<small style="color:var(--marca);font-weight:600">Toque para escolher' + (temMouse() ? ' ou arraste aqui' : '') + '</small>';
+    else hBox += etapasFonte(st, fonte, NOMES);
     if (feito) {
-      hBox += '<span class="acoes-envio"><label class="botao sec peq">Enviar de novo' + input(id, ' data-denovo="1"') + '</label>' +
-        (fonte === 'DEB' && lido ? '<label class="botao sec peq">+ Adicionar mais fotos' + input('maisPrints') + '</label>' : '') + '</span>';
+      hBox += '<span class="acoes-envio">' +
+        (st.fase === 'revisar' && lido ? '<button class="botao peq" data-a="abrirRevisao">Revisar' + (st.faltam ? ' estes ' + st.faltam : '') + '</button>' : '') +
+        '<label class="botao sec peq">Enviar de novo' + input(id, ' data-denovo="1"') + '</label>' +
+        (fonte === 'DEB' && lido ? '<label class="botao sec peq">+ Mais fotos' + input('maisPrints') + '</label>' : '') + '</span>';
     }
     hBox += '</span>' + (escolhido ? '<button class="ajuste x" data-a="limparArq" data-v="' + id + '" aria-label="Tirar arquivo">×</button>' : '') + (feito ? '' : input(id)) + fecha;
     return hBox;
@@ -674,13 +681,93 @@ function telaEnviar() {
   h += linkColeta('DEB');
   h += caixa('nu', 'NU', '#693BAA', '#FFFFFF', 'NU', 'Fatura Nubank · Trindade', 'CSV exportado do app Nubank · pessoal', e.nu && e.nu.nome, '.csv,text/csv');
   var escolhidos = (e.csv ? 1 : 0) + (e.pdf ? 1 : 0) + (e.prints.length ? 1 : 0) + (e.nu ? 1 : 0) + (e.maisPrints.length ? 1 : 0);
-  var lidos = ['XP', 'SAN', 'DEB', 'NU'].filter(function (f) { return sit[f]; }).length;
   if (escolhidos) h += '<button class="botao" data-a="lerFontes">Ler ' + (escolhidos > 1 ? 'os ' + escolhidos + ' arquivos' : 'o arquivo') + '</button>';
-  if (lidos) h += '<button class="botao' + (escolhidos ? ' sec' : '') + '" data-a="abrirRevisao">Revisar' + (S.rascSit.lancados ? ' · ' + S.rascSit.lancados + ' já lançados' : '') + '</button>' +
-    (S.rascSit.salvoEm ? '<span class="suave" style="font-size:12px;text-align:center">Rascunho salvo ' + esc(quandoCurto(S.rascSit.salvoEm)) + '</span>' : '');
+  var fontes = ['XP', 'SAN', 'DEB', 'NU'];
+  var aRev = fontes.filter(function (f) { return est[f].fase === 'revisar'; }), aLanc = fontes.filter(function (f) { return est[f].fase === 'lancar'; });
+  var soma = function (l, c) { return l.reduce(function (t, f) { return t + (est[f][c] || 0); }, 0); };
+  var sec = escolhidos ? ' sec' : '';
+  if (aRev.length) h += '<button class="botao' + sec + '" data-a="abrirRevisao">Continuar revisão' + (soma(aRev, 'faltam') ? ' · faltam ' + soma(aRev, 'faltam') : '') + ' (' + aRev.map(function (f) { return NOMES[f]; }).join(', ') + ')</button>';
+  else if (aLanc.length) h += '<button class="botao' + sec + '" data-a="lancarDaTela">Lançar · ' + soma(aLanc, 'prontos') + ' itens prontos (' + aLanc.map(function (f) { return NOMES[f]; }).join(', ') + ')</button>';
+  else if (fontes.some(function (f) { return sit[f]; })) h += '<button class="botao sec" data-a="abrirRevisao">Ver a revisão</button>';
+  if (S.rascSit.salvoEm && fontes.some(function (f) { return sit[f]; })) h += '<span class="suave" style="font-size:12px;text-align:center">Rascunho salvo ' + esc(quandoCurto(S.rascSit.salvoEm)) + '</span>';
   h += '<div class="card" style="gap:0"><div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Lançamento manual</b><small>Dinheiro, Pix, Santander</small></div><span class="suave">›</span></div>' +
     '<div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Luz e contas fixas</b><small>Condomínio, internet, gás…</small></div><span class="suave">›</span></div></div>';
   return h;
+}
+// ------------------------------------------------------------------ etapas de cada fonte na tela Enviar: lido → revisão → lançado
+
+/** fase: enviar | revisar | lancar | concluido. pr = andamento salvo { total, lancados, pendentes } (só existe depois de abrir a revisão). */
+function estadoFonte(f, lido, la, pr) {
+  var st = { lido: lido, la: la, pr: pr, nLanc: la ? (la.n || 0) : 0, quandoLanc: la && la.quando };
+  if (!lido && !la) st.fase = 'enviar';
+  else if (!lido) st.fase = 'concluido';
+  else if (!pr) { st.fase = 'revisar'; st.faltam = lido.aRevisar || 0; }
+  else if (pr.total === 0) st.fase = 'concluido';
+  else if (pr.pendentes == null ? pr.lancados < pr.total : pr.pendentes > 0) { st.fase = 'revisar'; st.faltam = pr.pendentes == null ? pr.total - pr.lancados : pr.pendentes; }
+  else if (pr.lancados < pr.total) { st.fase = 'lancar'; st.prontos = pr.total - pr.lancados; }
+  else st.fase = 'concluido';
+  return st;
+}
+function etapasFonte(st, fonte) {
+  var l = st.lido, pr = st.pr, h = '<span class="etapas">';
+  var caixa = function (cl, tit, txt, extra) { return '<span class="etapa ' + cl + '"><b>' + tit + '</b>' + (txt ? '<span>' + txt + '</span>' : '') + (extra || '') + '</span>'; };
+  // 1) lido
+  if (l) h += caixa('ok', '✓ Lido', esc(quandoCurto(l.quando).replace(/^em /, '')) + ' · ' + esc(String(l.resumo || '').replace(/\s*·\s*\d+ a revisar/, '').replace(/\s*·\s*✓ soma confere/, '')));
+  else h += caixa('ok', '✓ Lido', 'rascunho já concluído');
+  // 2) revisão
+  var ign = l && l.ignorados ? '<span>' + l.ignorados + (l.ignorados > 1 ? ' ignorados' : ' ignorado') + '<i class="so-pc"> (entradas, pagamentos, aplicação)</i></span>' : '';
+  if (!l) h += caixa('ok', '✓ Revisado', '');
+  else if (!pr) h += caixa('pe', 'Revisão', (l.aRevisar != null ? l.aRevisar + ' a revisar · ' : '') + 'ainda não aberta', ign);
+  else if (pr.total === 0) h += caixa('ok', '✓ Revisado', 'nada para lançar', ign);
+  else {
+    var feitos = pr.pendentes == null ? pr.lancados : pr.total - pr.pendentes;
+    if (feitos >= pr.total) h += caixa('ok', '✓ Revisado', pr.total + ' de ' + pr.total, ign);
+    else h += caixa('pe', 'Revisão ' + feitos + ' de ' + pr.total, '', '<span class="barra-et"><i style="width:' + Math.round(100 * feitos / pr.total) + '%"></i></span>' + ign);
+  }
+  // 3) lançado
+  if (st.fase === 'concluido') h += caixa('ok', '✓ Lançado', (st.nLanc ? st.nLanc + (st.nLanc > 1 ? ' itens' : ' item') : (pr ? pr.lancados + ' itens' : '')) + (st.quandoLanc ? ' · ' + esc(quandoCurto(st.quandoLanc).replace(/^em /, '')) : ''));
+  else if (st.fase === 'lancar') h += caixa('az', 'Lançar', st.prontos + (st.prontos > 1 ? ' itens prontos' : ' item pronto') + (pr.lancados ? ' · ' + pr.lancados + ' já lançados' : ''), '<button class="botao peq" data-a="lancarDaTela">Lançar</button>');
+  else h += caixa('', 'Lançado', pr && pr.lancados ? pr.lancados + ' de ' + pr.total : 'ainda não');
+  return h + '</span>';
+}
+function resumoEnvio(est, NOMES) {
+  var fs = ['XP', 'SAN', 'DEB', 'NU'];
+  var lidas = fs.filter(function (f) { return est[f].fase !== 'enviar'; }), concl = fs.filter(function (f) { return est[f].fase === 'concluido'; });
+  if (!lidas.length) return '';
+  var faltaEnviar = fs.filter(function (f) { return est[f].fase === 'enviar'; });
+  var rev = fs.filter(function (f) { return est[f].fase === 'revisar'; }), lan = fs.filter(function (f) { return est[f].fase === 'lancar'; });
+  var nRev = rev.reduce(function (t, f) { return t + (est[f].faltam || 0); }, 0), nLan = lan.reduce(function (t, f) { return t + (est[f].prontos || 0); }, 0);
+  var pil = rev.length ? ['amarela', 'Falta revisar' + (nRev ? ' ' + nRev + (nRev > 1 ? ' itens' : ' item') : '')] : lan.length ? ['azul', 'Falta lançar ' + nLan + (nLan > 1 ? ' itens' : ' item')]
+    : faltaEnviar.length ? ['cinza', 'Falta enviar'] : ['verde', 'Mês concluído'];
+  var partes = [lidas.length + ' de 4 fontes lidas', concl.length + (concl.length === 1 ? ' já lançada' : ' já lançadas')];
+  if (faltaEnviar.length) partes.push(faltaEnviar.map(function (f) { return NOMES[f]; }).join(', ') + ' ainda não ' + (faltaEnviar.length > 1 ? 'enviados' : 'enviado'));
+  return '<div class="resumo-envio pil-' + pil[0] + '"><span class="tit-envio"><b>Resumo de ' + MESES[(S.envioRef || S.ref).mes - 1].toLowerCase() + '</b><span class="pilula ' + pil[0] + '">' + pil[1] + '</span></span><small>' + partes.join(' · ') + '</small></div>';
+}
+/** "Lançar" na tela Enviar: abre a revisão (com as escolhas salvas), confere e grava. */
+function lancarDaTela() {
+  abrirRevisao().then(function () {
+    if (!S.rev) return;
+    var pend = pendenciasRev();
+    if (pend) { toast(pend + (pend > 1 ? ' itens ainda precisam' : ' item ainda precisa') + ' de escolha. Confira na revisão.'); return; }
+    var n = 0; [].concat(S.rev.xp ? S.rev.xp.itens : [], S.rev.thuany ? S.rev.thuany.itens : [], S.rev.nu ? S.rev.nu.itens : []).forEach(function (i) { if (i.decisao === 'lancar') n++; });
+    if (!n) { toast('Nada pronto para lançar.'); return; }
+    if (confirm('Lançar ' + n + (n > 1 ? ' itens' : ' item') + ' nas planilhas agora?')) lancarRev(false);
+  });
+}
+/** Andamento por fonte calculado na revisão: vai junto com as escolhas para a tela Enviar mostrar "Revisão x de y". */
+function progressoRev() {
+  var r = S.rev, prog = {};
+  var conta = function (i, pend) {
+    var f = String(i.chave || '').split('|')[0]; if (!/^(XP|SAN|DEB|NU)$/.test(f)) return;
+    prog[f] = prog[f] || { total: 0, lancados: 0, pendentes: 0 };
+    if (i.lancado) { prog[f].total++; prog[f].lancados++; }
+    else if (i.decisao !== 'remover') { prog[f].total++; if (pend(i)) prog[f].pendentes++; }
+  };
+  if (r.xp) r.xp.itens.forEach(function (i) { conta(i, xpPendente); });
+  if (r.thuany) r.thuany.itens.forEach(function (i) { conta(i, thPendente); });
+  if (r.nu) r.nu.itens.forEach(function (i) { conta(i, nuPendente); });
+  (r.lancados || []).forEach(function (i) { conta(i, function () { return false; }); });
+  return prog;
 }
 function quandoCurto(iso) {
   if (!iso) return ''; var d = new Date(iso); if (isNaN(d)) return String(iso);
@@ -938,7 +1025,7 @@ function abrirRevisao(manterPosicao) {
     if (rev.nu) rev.nu.itens = separar(rev.nu.itens);
     if (rev.categoriasPessoais) S.config.categoriasPessoais = rev.categoriasPessoais;
     if (rev.eventos) S.config.eventos = rev.eventos;
-    S.rev = rev; S.revSujo = {}; S.resultado = null;
+    S.rev = rev; S.revSujo = {}; S.resultado = null; S.rascSit = null;   // a revisão recalcula o andamento por fonte
     if (S.aba === 'enviar' || S.aba === 'revisao') S.aba = 'revisao';   // não arrasta quem já foi para outra tela
     render();
     window.scrollTo(0, manterPosicao ? y : 0);
@@ -962,8 +1049,8 @@ function salvarRascunho() {
   var d = S.revSujo || {}, r = S.rev;
   if (!r || !Object.keys(d).length) return Promise.resolve();
   S.revSujo = {}; S.revSalvando = 'salvando'; atualizarSelo();
-  return api('salvarDecisoes', { ano: r.ano, mes: r.mes, decisoes: d }).then(function (x) {
-    S.revSalvando = null; r.salvoEm = x.salvoEm; atualizarSelo();
+  return api('salvarDecisoes', { ano: r.ano, mes: r.mes, decisoes: d, progresso: progressoRev() }).then(function (x) {
+    S.revSalvando = null; r.salvoEm = x.salvoEm; S.rascSit = null; atualizarSelo();
   }, function (e) { Object.keys(d).forEach(function (k) { if (!S.revSujo[k]) S.revSujo[k] = d[k]; }); S.revSalvando = 'erro'; atualizarSelo(); toast('Rascunho não salvou: ' + e.message); });
 }
 function seloRascunho() {
@@ -1448,6 +1535,7 @@ function fecharFolha() { var f = document.getElementById('fundo'); if (f) f.remo
 // ------------------------------------------------------------------ eventos
 
 var ACOES = {
+  lancarDaTela: function () { lancarDaTela(); },
   abrirColeta: function (el, ev) { ev.preventDefault(); abrirColeta(el.getAttribute('data-v')); },
   copiarColeta: function (el) { var n = document.getElementById('txt-' + el.getAttribute('data-v')); if (n) copiarTexto(n.textContent); },
   conferirColeta: function (el) { conferirColeta(el.getAttribute('data-v') === 'aceitar'); },
@@ -1809,4 +1897,5 @@ function render() {
 
 aplicarTema();
 iniciarLogin();
+if (MOCK) window.__teste = { S: S, salvarRascunho: salvarRascunho };   // só no modo demonstração (testes automáticos)
 })();

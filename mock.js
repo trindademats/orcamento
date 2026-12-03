@@ -22,9 +22,11 @@
     ['Farmácia Beta', 'SAÚDE - Farmácia', 210], ['Parquinho Gama', 'SOPHIE - Parquinhos', 140], ['Loja Infantil', 'SOPHIE - Vestuário/Brinq.', 230], ['Pet Shop', 'PETS - Ração/Brinq', 190],
     ['Banho Pet', 'PETS - Banho', 120], ['Cinema Delta', 'LAZER', 160], ['Loja de Departamento', 'COMPRAS', 480], ['Assinatura Streaming', 'PESSOAL', 210], ['Seguro do carro dela', 'PESSOAL THUANY', 256.45]];
   var rasc = { leituras: {}, decisoes: {}, lancados: {} }, repasses = {};
-  function sitRasc() { var f = {}; ['XP', 'SAN', 'DEB', 'NU'].forEach(function (k) { var l = rasc.leituras[k]; f[k] = l ? { arquivo: l.arquivo, quando: l.quando, resumo: l.resumo } : null; });
+  function sitRasc() { var f = {}; ['XP', 'SAN', 'DEB', 'NU'].forEach(function (k) { var l = rasc.leituras[k]; f[k] = l ? { arquivo: l.arquivo, quando: l.quando, resumo: l.resumo, manual: !!(l.dados && l.dados.manual), aRevisar: { XP: 12, SAN: 6, DEB: 3, NU: 20 }[k], ignorados: k === 'DEB' ? 2 : k === 'SAN' ? 1 : 0 } : null; });
     return { fontes: f, decididos: Object.keys(rasc.decisoes).length, lancados: Object.keys(rasc.lancados).length, salvoEm: rasc.salvoEm,
-      lancadosApp: { XP: false, SAN: true, DEB: false, NU: false }, progresso: rasc.progresso || null }; }
+      lancadosApp: lancApp(), progresso: rasc.progresso || null }; }
+  function lancApp() { var o = { XP: false, SAN: rasc.leituras.SAN ? false : { n: 6, quando: '2026-11-08T14:20:00Z' }, DEB: false, NU: false };
+    Object.keys(rasc.lancados).forEach(function (k) { var f = k.split('|')[0]; if (f in o) { o[f] = o[f] || { n: 0, quando: new Date().toISOString() }; o[f].n++; } }); return o; }
   var pendentes = {}, pessoal = [
     { k: 202611, linha: 2, data: '05/11/2026', desc: 'Dl *Uberrides', valor: 25.98, parcela: '-', categoria: 'Uber', meio: 'Nubank', evento: 'Viagem SJC', origem: 'NU' },
     { k: 202611, linha: 3, data: '05/11/2026', desc: 'Grupo Madero', valor: 112.86, parcela: '-', categoria: 'Lanches', meio: 'Nubank', evento: 'Viagem SJC', origem: 'NU' },
@@ -97,8 +99,9 @@
       var L = rasc.leituras;
       return Promise.all([L.SAN ? window.MockAPI('lerSantander', {}) : null, L.DEB ? window.MockAPI('lerExtrato', { ano: d.ano, mes: d.mes - 1 }) : null]).then(function (x) {
         return window.MockAPI('prepararRevisao', { ano: d.ano, mes: d.mes, csvXP: L.XP && L.XP.dados.csv, santander: x[0], extrato: x[1], csvNU: L.NU && L.NU.dados.csv }).then(function (rev) {
-          var n = 0; [].concat(rev.xp ? rev.xp.itens : [], rev.thuany ? rev.thuany.itens : [], rev.nu ? rev.nu.itens : []).forEach(function (it) {
-            it.chave = 'k' + (n++); var dc = rasc.decisoes[it.chave]; if (dc) Object.keys(dc).forEach(function (k) { it[k] = dc[k]; }); if (rasc.lancados[it.chave]) it.lancado = 'L1'; });
+          var n = 0, fonteDe = function (it) { return rev.xp && rev.xp.itens.indexOf(it) >= 0 ? 'XP' : rev.nu && rev.nu.itens.indexOf(it) >= 0 ? 'NU' : (it.origem || 'SAN'); };
+          [].concat(rev.xp ? rev.xp.itens : [], rev.thuany ? rev.thuany.itens : [], rev.nu ? rev.nu.itens : []).forEach(function (it) {
+            it.chave = fonteDe(it) + '|k' + (n++); var dc = rasc.decisoes[it.chave]; if (dc) Object.keys(dc).forEach(function (k) { it[k] = dc[k]; }); if (rasc.lancados[it.chave]) it.lancado = 'L1'; });
           rev.leitura = { XP: L.XP ? { arquivo: L.XP.arquivo, quando: L.XP.quando, linhas: lerCSVXP_(L.XP.dados.csv).map(function (l) { return { data: l.data, estabelecimento: l.estabelecimento, valor: l.valor, parcela: l.parcela }; }) } : null,
             SAN: L.SAN ? { arquivo: L.SAN.arquivo, quando: L.SAN.quando, conferencia: x[0].conferencia, tabela: x[0].itens.map(function (i) { return { data: i.data.slice(0, 5), descricao: i.descricao, parcela: i.parcela === '-' ? '' : i.parcela, valor: i.valor, secao: 'DESPESAS' }; })
               .concat([{ data: '05/11', descricao: 'PAGAMENTO DE FATURA', parcela: '', valor: -4000, secao: 'PAGAMENTOS_E_CREDITOS' }]) } : null,
@@ -106,11 +109,19 @@
               { imagem: 2, data: '11/11', tipo: 'Pix recebido', descricao: 'Fulano', valor: 590, entrada: true, emenda: 1 }, { imagem: 2, data: '13/11', tipo: 'Pix enviado', descricao: 'Fulana de Tal', valor: 50, entrada: false }] } : null,
             NU: L.NU ? { arquivo: L.NU.arquivo, quando: L.NU.quando, linhas: lerCSVNubank_(L.NU.dados.csv) } : null };
           rev.categoriasPessoais = cfg.categoriasPessoais; rev.eventos = cfg.eventos;
+          var prog = {};   // andamento por fonte, como o servidor (itemPendente_)
+          [].concat(rev.xp ? rev.xp.itens : [], rev.thuany ? rev.thuany.itens : [], rev.nu ? rev.nu.itens : []).forEach(function (it) {
+            var f = it.chave.split('|')[0], dc = it.decisao || ((it.duplicado || it.situacao === 'prevista') ? 'remover' : 'lancar');
+            prog[f] = prog[f] || { total: 0, lancados: 0, pendentes: 0 };
+            if (it.lancado) { prog[f].total++; prog[f].lancados++; }
+            else if (dc !== 'remover') { prog[f].total++; if (f === 'XP' ? !it.categoria : f === 'NU' ? (!it.pessoa || (it.pessoa !== 'Thuany' && !it.categoria)) : (!it.pessoa || (it.pessoa === 'Família' && !it.categoria))) prog[f].pendentes++; }
+          });
+          rasc.progresso = prog;
           rev.salvoEm = rasc.salvoEm; return rev;
         });
       });
     }
-    if (acao === 'salvarDecisoes') { Object.assign(rasc.decisoes, d.decisoes); rasc.salvoEm = new Date().toISOString(); return demora({ salvoEm: rasc.salvoEm }, 300); }
+    if (acao === 'salvarDecisoes') { Object.assign(rasc.decisoes, d.decisoes); if (d.progresso) rasc.progresso = d.progresso; rasc.salvoEm = new Date().toISOString(); return demora({ salvoEm: rasc.salvoEm }, 300); }
     if (acao === 'descartarRascunho') { rasc = { leituras: {}, decisoes: {}, lancados: {} }; return demora({ apagado: true }); }
     if (acao === 'desfazer') return demora({ lote: 'L1', quando: new Date().toISOString(), quem: 'demo@exemplo.com', problemas: 0, desfeito: !d.simular, voltaramAoRascunho: 2,
       itens: [{ destino: 'XP', linha: 972, descricao: 'LOJA NOVA LTDA', valor: 89.9, ok: true }, { destino: 'THUANY', linha: 251, descricao: 'JOALHERIA EXEMPLO 2x(dez-jan27)', valor: 160, ok: true }] });
@@ -183,7 +194,7 @@
     }
     if (acao === 'lancarRevisao') {
       if (d.lembrar && d.lembrar.length) cfg.regrasAprendidas = cfg.regrasAprendidas.concat(d.lembrar);
-      var gravadas = d.xp.concat(d.thuany, d.nu || []).map(function (i) { return i.chave; }); gravadas.forEach(function (k) { rasc.lancados[k] = 'L1'; });
+      var gravadas = d.xp.concat(d.thuany, d.nu || []).map(function (i) { return i.chave; }); gravadas.forEach(function (k) { rasc.lancados[k] = 'L1'; }); if (rasc.progresso) { Object.keys(rasc.progresso).forEach(function (f) { rasc.progresso[f].lancados = 0; }); Object.keys(rasc.lancados).forEach(function (k) { var f = k.split('|')[0]; if (rasc.progresso[f]) rasc.progresso[f].lancados++; }); }
       return demora({ xp: d.xp.length ? { aba: 'ANO26', aGravar: d.xp.length, duplicados: [], total: r2(d.xp.reduce(function (s, i) { return s + i.valor; }, 0)), dicionario: { pendentes: [] } } : null,
         gravadas: gravadas, thuany: d.thuany.length ? { aba: 'Lançamentos26', aGravar: d.thuany.length, duplicados: [], totalFamilia: r2(d.thuany.filter(function (l) { return l.pessoa === 'Família'; }).reduce(function (s, i) { return s + i.valor; }, 0)), previa: d.thuany.map(function (l) { return { ficamParaAVirada: 0 }; }) } : null }, 900);
     }
