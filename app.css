@@ -306,3 +306,26 @@ select { appearance: auto; }
 .card > .rev-item.pendente { margin-left: 0; margin-right: 0; }
 
 .item .peq-chip { padding: 4px 10px; min-height: 28px; font-size: 12px; flex: none; margin-left: 6px; }
+
+/* eventos: linhas das macros */
+.lin-macro { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; background: none; border: 0;
+  padding: 6px 0; font-size: 13px; color: var(--texto); text-align: left; cursor: pointer; }
+.lin-macro .trilho { height: 6px; border-radius: 3px; background: var(--trilho); position: relative; overflow: hidden; }
+.lin-macro .trilho i { position: absolute; left: 0; top: 0; bottom: 0; background: var(--barra); border-radius: 3px; }
+
+/* coleta manual e arrastar/soltar (0.5.4) */
+.link-coleta { font-size: 12.5px; color: var(--suave); text-decoration: none; margin: -4px 0 2px 6px; }
+.link-coleta b { color: var(--marca); }
+.dica-arrastar { font-size: 12px; }
+body.arrastando .envio { border-style: dashed; }
+.envio.soltar-aqui { outline: 3px solid var(--marca); outline-offset: 2px; background: color-mix(in srgb, var(--marca) 8%, var(--card)); }
+.coleta { gap: 12px; }
+.coleta .passo { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.coleta .passo .botao { align-self: flex-start; }
+.coleta pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--campo); border: 1px solid var(--linha); border-radius: 8px; padding: 8px; max-height: 220px; overflow: auto; margin: 6px 0 0; }
+.coleta textarea { width: 100%; box-sizing: border-box; font: 12px ui-monospace, monospace; border: 1px solid var(--linha); border-radius: 10px; padding: 8px; background: var(--campo); color: var(--texto); }
+.problema-coleta { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 10px; background: #fff6e0; color: #6b4a00; font-size: 13px; line-height: 1.45; }
+.problema-coleta pre { background: #fffdf6; color: #3a2a00; }
+.problema-coleta .botao { align-self: flex-start; }
+[data-tema="noite"] .problema-coleta { background: #3a2f12; color: #f3d98a; }
+[data-tema="noite"] .problema-coleta pre { background: #2a220d; color: #f6e6b8; }

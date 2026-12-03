@@ -68,11 +68,50 @@ function opcoesPessoais(sel, vazio) {
 function opcoesEventos(sel) {
   return '<option value="">(nenhum)</option>' + ((S.config && S.config.eventos) || []).map(function (e) { return '<option value="' + esc(e.nome) + '"' + (e.nome === sel ? ' selected' : '') + '>' + esc(e.nome) + '</option>'; }).join('');
 }
-function eventoDaData(dataBR) {   // "dd/mm/aaaa" ou "aaaa-mm-dd" -> nome do evento cadastrado que cobre a data
+/** Evento antigo, sem "vale para", vale só para o Trindade (foi criado quando eventos eram só pessoais). */
+function valePara(e) { return e.valePara && e.valePara.length ? e.valePara : ['Trindade']; }
+/** "dd/mm/aaaa" ou "aaaa-mm-dd" + dono (Trindade, Thuany ou Família) -> evento cadastrado que cobre a data e vale para o dono */
+function eventoDaData(dataBR, dono) {
   var m = String(dataBR || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/), iso = m ? m[3] + '-' + m[2] + '-' + m[1] : String(dataBR || '').slice(0, 10);
-  var e = ((S.config && S.config.eventos) || []).filter(function (x) { return iso >= x.inicio && iso <= x.fim; })[0];
+  var e = ((S.config && S.config.eventos) || []).filter(function (x) { return iso >= x.inicio && iso <= x.fim && (!dono || valePara(x).indexOf(dono) >= 0); })[0];
   return e ? e.nome : '';
 }
+function macrosViagem() { return (S.config && S.config.macrosViagem && S.config.macrosViagem.length) ? S.config.macrosViagem : ['Transporte', 'Hospedagem', 'Alimentação', 'Passeios', 'Compras', 'Presentes e lembranças', 'Taxas e seguros', 'Outros']; }
+function opcoesMacros(sel) { return macrosViagem().map(function (c) { return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); }
+/** Macro da viagem pelo nome e pela categoria (mesma regra do servidor). */
+function macroSugerida(nome, categoria) {
+  var sa = function (x) { return String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase(); };
+  var n = sa(nome).replace(/[^A-Z0-9 ]/g, ' '), c = sa(categoria), m = null;
+  if (/HOTEL|POUSADA|AIRBNB|BOOKING|HOSTEL|RESORT|CHALE/.test(n)) m = 'Hospedagem';
+  else if (/LATAM|\bGOL\b|\bAZUL\b|RODOVIARIA|PASSAGE|UBER|99APP|99 TAXI|TAXI|LOCALIZA|MOVIDA|UNIDAS|PEDAGIO|POSTO|COMBUST|ESTACION/.test(n)) m = 'Transporte';
+  else if (/\bIOF\b|SEGURO|CAMBIO|TARIFA|ANUIDADE/.test(n) || c === 'TAXAS') m = 'Taxas e seguros';
+  else if (/COMER FORA|RESTAURANTE|IFOOD|CAFE|PADARIA|MERCADO|ACOUGUE|LANCHE/.test(c)) m = 'Alimentação';
+  else if (/^CARRO|^UBER/.test(c)) m = 'Transporte';
+  else if (/LAZER|PARQUINHO|PASSEIO|INGRESSO/.test(c) || /INGRESSO|PARQUE|MUSEU|CINEMA|TEATRO/.test(n)) m = 'Passeios';
+  else if (/PRESENTE/.test(c)) m = 'Presentes e lembranças';
+  else if (/VIAGE/.test(c)) m = 'Hospedagem';
+  else if (/COMPRA|VESTU/.test(c)) m = 'Compras';
+  var l = macrosViagem();
+  return m && l.indexOf(m) >= 0 ? m : (l.indexOf('Outros') >= 0 ? 'Outros' : l[l.length - 1]);
+}
+/** Dono de um item da revisão, para saber quais eventos valem para ele. */
+function donoRev(i, lista) {
+  if (lista === 'xp') { var c = String(i.categoria || '').trim().toUpperCase(); return c === 'PESSOAL' ? 'Trindade' : c === 'PESSOAL THUANY' ? 'Thuany' : 'Família'; }
+  if (lista === 'th') return i.pessoa === 'Família' ? 'Família' : i.pessoa === 'Trindade' ? 'Trindade' : 'Thuany';
+  return i.pessoa === 'Trindade' ? 'Trindade' : i.pessoa === 'Thuany' ? 'Thuany' : 'Família';
+}
+/** Sugestão de evento (pela data e pelo dono) e de macro, enquanto você não escolher à mão. Parcelas antigas não ganham evento. */
+function sugerirEventoMacro(i, lista) {
+  if (!i.eventoManual) i.evento = (!i.parcela || i.parcela === '-' || /^0?1\s*(de|\/)/.test(String(i.parcela))) ? eventoDaData(i.data, donoRev(i, lista)) : '';
+  if (!i.macroManual) i.macro = i.evento ? macroSugerida(i.nome || i.estabelecimento || i.descricao, i.categoria) : '';
+}
+/** Caixas de evento e macro de um item da revisão (só aparecem se existir algum evento cadastrado). */
+function caixasEvento(lista, k, i) {
+  if (!((S.config && S.config.eventos) || []).length) return '';
+  return '<div class="duas"><select data-c="revEv" data-v="' + lista + ':' + k + ':evento" aria-label="Evento">' + opcoesEventos(i.evento) + '</select>' +
+    (i.evento ? '<select data-c="revEv" data-v="' + lista + ':' + k + ':macro" aria-label="Macro da viagem">' + opcoesMacros(i.macro) + '</select>' : '<span></span>') + '</div>';
+}
+function tagEvento(i) { return i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + (i.macro ? ' · ' + esc(i.macro) : '') + '</span>' : ''; }
 var ICONES = {
   painel: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   lancamentos: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
@@ -86,12 +125,17 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 
 // ------------------------------------------------------------------ API
 
-var ACOES_QUE_GRAVAM = { redefinir: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
+var ACOES_QUE_GRAVAM = { definirEvento: 1, redefinir: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
   parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1 };
 function api(acao, dados) {
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) limparCachePainel();
   if (MOCK) return window.MockAPI(acao, dados || {});
   return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }) })
+    .catch(function () {   // "Failed to fetch": a conexão caiu ou o Google derrubou o pedido (passou de 6 min) sem resposta legível
+      var e = new Error(acao === 'lerFonte' ? 'A conexão caiu antes da resposta chegar (o leitor pode ter passado do tempo). Se foi a fatura do Santander ou os prints, use a "Coleta manual" logo abaixo do cartão.'
+        : 'Não consegui falar com o servidor (sem internet ou o servidor demorou demais). Tente de novo.');
+      e.codigo = 'REDE'; throw e;
+    })
     .then(function (r) { if (!r.ok) throw new Error('Servidor respondeu ' + r.status); return r.json(); })
     .then(function (j) {
       if (j.sessao) {   // o servidor trocou o login do Google por uma sessão de 6 horas
@@ -267,7 +311,10 @@ function telaPainel() {
   if ((S.visao === 'trindade' || S.visao === 'thuany') && !p.pessoais) return h + '<div class="carregando"><div class="roda"></div>carregando…</div>';
   if (S.visao === 'trindade') return h + pessoalTrindade(p);
   if (S.visao === 'thuany') return h + pessoalThuany(p);
-  return h + kpis(p) + '<div class="grade"><div>' + oQueMudou(p) + categorias(p) + '</div><div>' + repasse(p) + compromissos(p) + '</div></div>';
+  // "Eventos separados": o mês mostra só o dia a dia; as viagens ficam no quadro Eventos (o repasse não muda)
+  var pv = S.eventosSeparados && p.semEventos ? Object.assign({}, p, p.semEventos) : p;
+  var chipsEv = p.semEventos ? '<div class="chips peq"><button class="chip ' + (!S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="0">Mês com os eventos</button><button class="chip ' + (S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="1">Eventos separados</button></div>' : '';
+  return h + kpis(pv) + chipsEv + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) + cardEventos(p.eventos, 'fam') + '</div><div>' + repasse(p) + compromissos(p) + '</div></div>';
 }
 
 function situacaoArquivos(p) {
@@ -415,7 +462,7 @@ function compromissos(p) {
 function listaSimples(itens, vazio) {
   if (!itens.length) return '<span class="suave" style="font-size:13px">' + vazio + '</span>';
   return '<div>' + itens.map(function (x) {
-    return '<div class="item">' + selo(x.origem) + '<div class="meio"><b>' + esc(semParcelaUnica(x.nome)) + '</b></div><span class="valor">' + brl(x.valor) + '</span></div>';
+    return '<div class="item">' + selo(x.origem) + '<div class="meio"><b>' + esc(semParcelaUnica(x.nome)) + '</b>' + (x.evento ? '<small><span class="tag-evento">' + esc(x.evento) + '</span></small>' : '') + '</div><span class="valor">' + brl(x.valor) + '</span></div>';
   }).join('') + '</div>';
 }
 function soma(arr) { return arr.reduce(function (s, x) { return s + Number(x.valor || 0); }, 0); }
@@ -449,16 +496,29 @@ function pessoalTrindade(p) {
       }).join('') + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
-  if (pt.eventos.length) h += '<div class="card">' + cab('Eventos', 'viagens e outros períodos cadastrados em Ajustes', true) + pt.eventos.map(function (e) {
-    return '<div class="caixa"><div class="linha-valor" style="color:var(--texto)"><b>' + esc(e.nome) + '</b><b>' + brl(e.total) + '</b></div>' +
-      Object.keys(e.porCategoria).sort(function (a, b) { return e.porCategoria[b] - e.porCategoria[a]; }).map(function (c) { return '<div class="linha-valor"><span>' + esc(c) + '</span><span>' + brl(e.porCategoria[c]) + '</span></div>'; }).join('') + '</div>';
-  }).join('') + '</div>';
+  h += cardEventos(pt.eventos, 'pes');
   if (pt.futuras.length) h += '<div class="card">' + cab('Parcelas pessoais que ainda vão cair', 'próximos 6 meses', true) + pt.futuras.map(function (f) {
     var ab = !!S.abertosPes['fut' + f.ano + f.mes];
     return '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:4px 0" data-a="abrirPes" data-v="fut' + f.ano + f.mes + '"><div class="meio"><b>' + (ab ? '▾ ' : '▸ ') + mesCurto(f) + '</b><small>' + f.itens.length + (f.itens.length > 1 ? ' parcelas' : ' parcela') + '</small></div><span class="valor">' + brl(f.total) + '</span></button>' +
       (ab ? f.itens.map(function (i) { return '<div class="item">' + selo(i.origem) + '<div class="meio"><b>' + esc(i.nome) + '</b><small>' + esc(i.parcela) + ' · ' + esc(i.categoria || '') + (i.projetada ? ' · previsto' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '');
   }).join('') + '</div>';
   return h;
+}
+/** Quadro Eventos: total da viagem, quanto caiu em cada mês e a divisão pelas macros (toque numa macro para ver os itens). */
+function cardEventos(lista, pref) {
+  if (!lista || !lista.length) return '';
+  S.abertosEv = S.abertosEv || {};
+  return '<div class="card">' + cab('Eventos', 'viagens e períodos cadastrados em Ajustes · não mudam o repasse', true) + lista.map(function (e) {
+    var meses = e.meses.length > 1 ? e.meses.map(function (m) { return brl0(m.total) + ' em ' + MES3[m.mes - 1]; }).join(' + ') : '';
+    var maior = Math.max.apply(null, e.porMacro.map(function (x) { return x.total; }).concat([1]));
+    return '<div class="caixa"><div class="linha-valor" style="color:var(--texto)"><b>' + esc(e.nome) + '</b><b>' + brl(e.total) + '</b></div>' +
+      (meses ? '<span class="suave" style="font-size:12px">' + meses + '</span>' : '') +
+      e.porMacro.map(function (x) {
+        var id = pref + '|' + e.nome + '|' + x.macro, ab = !!S.abertosEv[id];
+        return '<button class="lin-macro" data-a="abrirEv" data-v="' + esc(id) + '"><span>' + (ab ? '▾ ' : '▸ ') + esc(x.macro) + '</span><span class="trilho"><i style="width:' + Math.round(x.total / maior * 100) + '%"></i></span><span class="v">' + brl(x.total) + '</span></button>' +
+          (ab ? x.itens.map(function (i) { return '<div class="item">' + selo(i.origem || 'XP') + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + '</b><small>' + esc(rotuloCat(i.categoria) || '') + ' · ' + MES3[i.mes % 100 - 1] + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '');
+      }).join('') + '</div>';
+  }).join('') + '</div>';
 }
 function pessoalThuany(p) {
   var xp = p.pessoais.thuanyNoXP, san = p.pessoais.thuany, mae = p.pessoais.mae, tri = p.pessoais.soTrindade || [];
@@ -526,7 +586,7 @@ function grupoDaCategoria(cat) {
 function itemLanc(i) {
   var aberto = S.lancAberto === i.id, n = i.subitens && i.subitens.length > 1 ? i.subitens.length : 0;
   var h = '<div class="item-bloco"><div class="item clicavel" data-a="abrirLanc" data-v="' + esc(i.id) + '">' + selo(i.origem) + '<div class="meio"><b>' + (n ? (aberto ? '▾ ' : '▸ ') : '') + esc(semParcelaUnica(i.descricao)) + '</b>' +
-    '<small>' + (n ? n + ' itens · ' : '') + esc(rotuloCat(i.categoria) || 'sem categoria') + ' · ' + esc(i.pessoa) + (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + '</small>';
+    '<small>' + (n ? n + ' itens · ' : '') + esc(rotuloCat(i.categoria) || 'sem categoria') + ' · ' + esc(i.pessoa) + (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + tagEvento(i) + '</small>';
   h += '</div><span class="valor">' + brl(i.valor) + '</span></div>';
   if (aberto) {
     var aba = i.destino === 'XP' ? 'ANO' + String(S.ref.ano).slice(2) : i.destino === 'PESSOAL' ? 'Pessoal Trindade' : 'Lançamentos' + String(S.ref.ano).slice(2);
@@ -537,7 +597,7 @@ function itemLanc(i) {
       (i.subitens || []).map(function (s) { return '<div class="l"><span>' + esc(s.data ? String(s.data).slice(0, 5) + ' · ' : '') + esc(s.descricao) + '</span><span class="v">' + brl(s.valor) + '</span></div>'; }).join('') +
       '<div class="chips peq rolar" style="margin-top:4px"><button class="chip" data-a="editarLanc" data-v="categoria">Mudar categoria</button>' +
       (i.destino === 'THUANY' ? '<button class="chip" data-a="editarLanc" data-v="pessoa">Mudar de quem é</button>' : '') +
-      (i.destino === 'PESSOAL' ? '<button class="chip" data-a="editarLanc" data-v="evento">Evento</button>' : '') +
+      '<button class="chip" data-a="eventoLanc">Evento</button>' +
       (i.destino !== 'THUANY' ? '<button class="chip" data-a="redefLanc">Mudar de quem é</button>' : '') +
       '<button class="chip" data-a="editarLanc" data-v="nome">Renomear</button></div></div>';
   }
@@ -579,7 +639,9 @@ function telaEnviar() {
     return h + '<div class="carregando"><div class="roda"></div>Conferindo o que já foi enviado…</div>';
   }
   if (S.ocupado) return h + caixaCarga();
+  if (S.coleta && igual(S.coleta.ref, r)) return h + telaColeta();
   h += caixaErro();
+  if (temMouse()) h += '<div class="suave dica-arrastar">Dica: arraste os arquivos para cá ou cole um print (Ctrl+V).</div>';
   var sit = S.rascSit.fontes, lanc = S.rascSit.lancadosApp || {};
   h += '<div style="font-size:13px" class="suave">Mês de referência <b style="color:var(--texto)">' + MESES[r.mes - 1].toLowerCase() + '/' + r.ano + '</b>: faturas que vencem em ' + MESES[r.mes - 1].toLowerCase() +
     ' e débitos feitos em <b style="color:var(--texto)">' + MESES[debMes.mes - 1].toLowerCase() + '</b>. Cada arquivo é lido uma vez e fica salvo; a revisão continua de onde parou.</div>';
@@ -593,7 +655,7 @@ function telaEnviar() {
     else if (lido) linha3 = '<span class="arq ok">✓ já enviado ' + esc(quandoCurto(lido.quando)) + '</span><small>' + esc(lido.resumo || '') + '</small>';
     else if (lancado) linha3 = '<span class="arq ok">✓ já lançado neste mês</span>';
     else linha3 = '<small style="color:var(--marca);font-weight:600">Toque para escolher</small>';
-    var abre = feito ? '<div class="envio lido"' : '<label class="envio"';
+    var abre = (feito ? '<div class="envio lido"' : '<label class="envio"') + ' data-fonte="' + fonte + '"';
     var fecha = feito ? '</div>' : '</label>';
     var hBox = abre + ' style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small>' + (feito ? '<i class="ok-ico">✓</i>' : '') + '</span>' +
       '<span class="meio"><b>' + tit + '</b><small>' + sub + '</small>' + linha3;
@@ -606,8 +668,10 @@ function telaEnviar() {
   };
   h += caixa('csv', 'XP', '#FBC105', '#000000', 'XP', 'Fatura XP · família', 'CSV exportado do app XP', e.csv && e.csv.nome, '.csv,text/csv');
   h += caixa('pdf', 'SAN', '#B90020', '#FFFFFF', 'SAN', 'Fatura Santander · Thuany', 'PDF da fatura', e.pdf && e.pdf.nome, 'application/pdf');
+  h += linkColeta('SAN');
   h += caixa('prints', 'DEB', '#B90020', '#FFFFFF', 'DÉB', 'Débitos e Pix · Thuany', 'Prints do extrato · ' + MESES[debMes.mes - 1].toLowerCase(), e.prints.length ? e.prints.length + (e.prints.length > 1 ? ' prints' : ' print') : '', 'image/*', true);
   if (e.maisPrints.length) h += '<div class="aviso">+ ' + e.maisPrints.length + (e.maisPrints.length > 1 ? ' prints novos' : ' print novo') + ' para juntar aos já lidos. <a href="#" data-a="limparArq" data-v="maisPrints">tirar</a></div>';
+  h += linkColeta('DEB');
   h += caixa('nu', 'NU', '#693BAA', '#FFFFFF', 'NU', 'Fatura Nubank · Trindade', 'CSV exportado do app Nubank · pessoal', e.nu && e.nu.nome, '.csv,text/csv');
   var escolhidos = (e.csv ? 1 : 0) + (e.pdf ? 1 : 0) + (e.prints.length ? 1 : 0) + (e.nu ? 1 : 0) + (e.maisPrints.length ? 1 : 0);
   var lidos = ['XP', 'SAN', 'DEB', 'NU'].filter(function (f) { return sit[f]; }).length;
@@ -658,7 +722,11 @@ function reduzirImagem(f) {   // prints grandes viram JPEG de até 1600 px (lê 
 function aoEscolherArquivo(el) {
   var tipo = el.getAttribute('data-v'), arqs = Array.prototype.slice.call(el.files || []);
   if (!arqs.length) return;
-  if (el.getAttribute('data-denovo') && !confirm('Este arquivo já foi enviado neste mês. Enviar de novo substitui só a leitura dele: as escolhas dos itens que continuarem iguais são mantidas e o que já foi lançado continua nas planilhas. Continuar?')) { el.value = ''; return; }
+  receberArquivos(tipo, arqs, !!el.getAttribute('data-denovo'), el);
+}
+var AVISO_DENOVO = 'Este arquivo já foi enviado neste mês. Enviar de novo substitui só a leitura dele: as escolhas dos itens que continuarem iguais são mantidas e o que já foi lançado continua nas planilhas. Continuar?';
+function receberArquivos(tipo, arqs, denovo, el) {
+  if (denovo && !confirm(AVISO_DENOVO)) { if (el) el.value = ''; return; }
   if (tipo === 'csv' || tipo === 'nu') {
     var f = arqs[0];
     lerArquivoTexto(f).then(function (t) {
@@ -674,6 +742,140 @@ function aoEscolherArquivo(el) {
   } else {
     Promise.all(arqs.map(reduzirImagem)).then(function (imgs) { S.envio.prints = S.envio.prints.concat(imgs); render(); });
   }
+}
+
+// ------------------------------------------------------------------ arrastar e soltar / colar print
+
+function temMouse() { return !!(window.matchMedia && matchMedia('(pointer: fine)').matches); }
+function ehCSVNubank(t) { var c = String(t).replace(/^﻿/, '').split(/\r?\n/)[0].toLowerCase(); return /\btitle\b/.test(c) && /\bamount\b/.test(c); }
+/** Arquivos soltos na tela Enviar: no cartão vão para ele; fora, o app descobre pelo tipo (PDF = Santander, imagem = prints, CSV = XP ou Nubank). */
+function soltarArquivos(arqs, fonteAlvo) {
+  if (!arqs.length || S.aba !== 'enviar' || S.ocupado || S.coleta || !S.rascSit) return;
+  var sit = S.rascSit.fontes || {};
+  var pdfs = arqs.filter(function (f) { return /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name); });
+  var imgs = arqs.filter(function (f) { return /^image\//i.test(f.type); });
+  var csvs = arqs.filter(function (f) { return /csv/i.test(f.type) || /\.csv$/i.test(f.name); });
+  var errado = function (o) { toast('Esse cartão recebe ' + o + '.'); };
+  if (fonteAlvo === 'SAN' && !pdfs.length) return errado('o PDF da fatura');
+  if (fonteAlvo === 'DEB' && !imgs.length) return errado('prints (imagens)');
+  if ((fonteAlvo === 'XP' || fonteAlvo === 'NU') && !csvs.length) return errado('o arquivo CSV');
+  var usados = 0;
+  if (pdfs.length && (!fonteAlvo || fonteAlvo === 'SAN')) { usados++; receberArquivos('pdf', [pdfs[0]], !!sit.SAN); }
+  if (imgs.length && (!fonteAlvo || fonteAlvo === 'DEB')) { usados++; receberArquivos(sit.DEB ? 'maisPrints' : 'prints', imgs, false); if (sit.DEB) toast(imgs.length + ' print(s) para juntar aos já lidos.'); }
+  if (csvs.length && (!fonteAlvo || fonteAlvo === 'XP' || fonteAlvo === 'NU')) {
+    usados++;
+    csvs.forEach(function (f) {
+      lerArquivoTexto(f).then(function (t) {
+        var fonte = fonteAlvo || (ehCSVNubank(t) ? 'NU' : 'XP');
+        if (fonteAlvo && (fonte === 'NU') !== ehCSVNubank(t)) toast('Esse CSV parece ' + (ehCSVNubank(t) ? 'do Nubank' : 'da XP') + '. Confira antes de ler.');
+        receberArquivos(fonte === 'NU' ? 'nu' : 'csv', [f], !!sit[fonte]);
+      });
+    });
+  }
+  if (!usados) toast('Não reconheci o arquivo. Envie o CSV (XP ou Nubank), o PDF do Santander ou os prints.');
+}
+(function () {
+  var alvoAtual = null;
+  var marcar = function (el) { if (alvoAtual === el) return; if (alvoAtual) alvoAtual.classList.remove('soltar-aqui'); alvoAtual = el; if (el) el.classList.add('soltar-aqui'); };
+  var temArquivo = function (ev) { return ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], 'Files') >= 0; };
+  document.addEventListener('dragover', function (ev) {
+    if (!temArquivo(ev) || S.aba !== 'enviar') return;
+    ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy';
+    document.body.classList.add('arrastando'); marcar(ev.target.closest && ev.target.closest('[data-fonte]'));
+  });
+  document.addEventListener('dragleave', function (ev) { if (!ev.relatedTarget) { document.body.classList.remove('arrastando'); marcar(null); } });
+  document.addEventListener('drop', function (ev) {
+    if (!temArquivo(ev)) return;
+    ev.preventDefault(); document.body.classList.remove('arrastando');
+    var card = ev.target.closest && ev.target.closest('[data-fonte]'); marcar(null);
+    soltarArquivos(Array.prototype.slice.call(ev.dataTransfer.files || []), card ? card.getAttribute('data-fonte') : null);
+  });
+  document.addEventListener('paste', function (ev) {   // print copiado (Win+Shift+S) colado direto na tela Enviar
+    if (S.aba !== 'enviar' || S.coleta || !ev.clipboardData) return;
+    var arqs = Array.prototype.slice.call(ev.clipboardData.files || []);
+    if (!arqs.length) return;
+    ev.preventDefault();
+    soltarArquivos(arqs.map(function (f, i) { return f.name && f.name !== 'image.png' ? f : new File([f], 'print colado ' + new Date().toLocaleTimeString('pt-BR').replace(/:/g, 'h').slice(0, 5) + (arqs.length > 1 ? ' ' + (i + 1) : '') + '.png', { type: f.type }); }), null);
+  });
+})();
+
+// ------------------------------------------------------------------ coleta manual (outra IA lê; o app confere igual à leitura automática)
+
+function linkColeta(fonte) {
+  return '<a href="#" class="link-coleta" data-a="abrirColeta" data-v="' + fonte + '">Leitor travou? <b>Coleta manual</b> ›</a>';
+}
+function promptColeta(fonte, ref) {
+  if (fonte === 'SAN') return 'Extraia os dados desta fatura de cartão de crédito Santander e responda SOMENTE com um bloco de código JSON, sem nenhum texto antes ou depois, neste formato:\n' +
+    '{"vencimento":"dd/mm/aaaa","totalAPagar":0.00,"totalDespesasBrasil":0.00,"lancamentos":[{"cartaoFinal":"1234","secao":"DESPESAS","data":"dd/mm","descricao":"","parcela":"","valor":0.00}]}\n' +
+    'Regras:\n- Liste TODOS os lançamentos do "Detalhamento da Fatura", de todos os cartões (inclusive adicionais) e de todas as páginas, na ordem em que aparecem, sem pular nenhum e sem inventar.\n' +
+    '- cartaoFinal: os 4 últimos dígitos do cartão do bloco.\n- secao: PAGAMENTOS_E_CREDITOS, PARCELAMENTOS ou DESPESAS.\n- descricao: exatamente como está escrita.\n' +
+    '- parcela: no formato 03/10 quando houver; vazia quando não houver.\n- valor: número com ponto decimal; negativo para pagamentos e créditos.\n' +
+    '- Ignore as linhas "VALOR TOTAL".\n- totalDespesasBrasil: o valor da linha "(+) Total Despesas/Débitos no Brasil" do Resumo da Fatura.\n' +
+    '- Se a resposta ficar longa demais, pare num item inteiro e eu peço a continuação.';
+  var deb = somarMes(ref, -1), nm = MESES[deb.mes - 1].toLowerCase(), mm = String(deb.mes).padStart(2, '0');
+  return 'Estas imagens são prints do extrato da conta corrente de um banco brasileiro, com movimentos de ' + nm + ' de ' + deb.ano + '. Responda SOMENTE com um bloco de código JSON, sem nenhum texto antes ou depois, neste formato:\n' +
+    '{"movimentos":[{"imagem":1,"data":"dd/mm","tipo":"","descricao":"","valor":0.00,"entrada":false}]}\n' +
+    'Regras:\n- Liste TODOS os movimentos de todas as imagens, na ordem, sem pular e sem inventar.\n- imagem: o número do print (1, 2, 3…) na ordem em que anexei.\n' +
+    '- data: a do cabeçalho do grupo onde o movimento está ("Terça, 10 de ' + nm + '" vira 10/' + mm + '; "Hoje" vira HOJE).\n' +
+    '- tipo: a linha de cima (ex.: Pix enviado, Debito visa electron brasil).\n- descricao: a linha de baixo (favorecido ou estabelecimento), exatamente como escrita.\n' +
+    '- valor: número sem sinal, com ponto decimal.\n- entrada: true só quando o valor NÃO tem "-"; false quando tem.\n- Ignore o saldo do topo da tela.\n' +
+    '- Se o mesmo movimento aparecer em dois prints (emenda), liste nos dois: eu tiro a repetição.';
+}
+function abrirColeta(fonte) {
+  var r = S.envioRef || S.ref, sit = (S.rascSit && S.rascSit.fontes) || {};
+  if (sit[fonte] && !confirm(AVISO_DENOVO)) return;
+  S.coleta = { ref: r, fonte: fonte, textos: [], problema: null, rascunho: '' }; S.erro = null;
+  render(); window.scrollTo(0, 0);
+}
+function telaColeta() {
+  var c = S.coleta, nome = c.fonte === 'SAN' ? 'Fatura Santander' : 'Débitos e Pix (prints)';
+  var anexo = c.fonte === 'SAN' ? 'o PDF da fatura' : 'os prints do extrato, na ordem';
+  var h = '<div class="card coleta"><h3 style="margin:0">Coleta manual · ' + nome + '</h3>' +
+    '<span class="suave" style="font-size:13px;line-height:1.5">Outra IA lê o documento e você cola a resposta aqui. O app confere do mesmo jeito que a leitura automática (soma, emenda dos prints, mês).</span>';
+  h += '<div class="passo"><span><b>1.</b> Copie o pedido</span><button class="botao peq" data-a="copiarColeta" data-v="prompt">Copiar pedido</button>' +
+    '<details><summary class="suave">ver o pedido</summary><pre id="txt-prompt">' + esc(promptColeta(c.fonte, c.ref)) + '</pre></details></div>';
+  h += '<div class="passo"><span><b>2.</b> Abra o Gemini ou o ChatGPT, anexe ' + anexo + ', cole o pedido e envie.</span></div>';
+  if (c.problema) {
+    var p = c.problema;
+    h += '<div class="problema-coleta"><b>⚠ ' + esc(p.titulo) + '</b><span>' + esc(p.explicacao) + '</span>' +
+      '<pre id="txt-correcao">' + esc(p.correcao) + '</pre><button class="botao sec peq" data-a="copiarColeta" data-v="correcao">Copiar correção</button>' +
+      (p.podeSeguir ? '<button class="botao sec peq" data-a="conferirColeta" data-v="aceitar">Seguir assim mesmo</button>' : '') + '</div>';
+  }
+  var guardados = c.problema && c.problema.parcial ? c.problema.itensGuardados : 0;
+  h += '<div class="passo"><span><b>3.</b> ' + (guardados ? 'Cole aqui <b>só a continuação</b> (' + (guardados === 1 ? '1 item da primeira parte já está guardado' : guardados + ' itens da primeira parte já estão guardados') + ')' : c.problema ? 'Cole aqui a nova resposta da IA' : 'Copie a resposta da IA e cole aqui') + '</span>' +
+    '<textarea id="txt-coleta" rows="8" placeholder="Cole aqui o bloco que começa com {">' + esc(c.rascunho || '') + '</textarea></div>';
+  h += caixaErro();
+  h += '<button class="botao" data-a="conferirColeta">Conferir</button>' +
+    (c.textos.length ? '<button class="botao sec" data-a="recomecarColeta">Recomeçar do zero</button>' : '') +
+    '<button class="botao sec" data-a="fecharColeta">Cancelar</button></div>';
+  return h;
+}
+function copiarTexto(t) {
+  var feito = function () { toast('Copiado. Agora cole na IA.'); };
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(t).then(feito, function () { copiarAntigo(t); feito(); });
+  copiarAntigo(t); feito();
+}
+function copiarAntigo(t) { var a = document.createElement('textarea'); a.value = t; a.style.position = 'fixed'; a.style.opacity = '0'; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); } catch (e) { } a.remove(); }
+function conferirColeta(aceitar) {
+  var c = S.coleta, caixa = document.getElementById('txt-coleta'), novo = caixa ? caixa.value.trim() : '';
+  var textos;
+  if (aceitar) textos = c.ultimos || [];                                  // mesma resposta, agora aceitando o aviso
+  else {
+    if (!novo) { toast('Cole a resposta da IA na caixa.'); return; }
+    textos = (c.problema && c.problema.parcial ? c.textos : []).concat([novo]);   // continuação só depois de resposta cortada
+  }
+  c.rascunho = novo;
+  comCarga('Conferindo a resposta…', api('lerFonte', { ano: c.ref.ano, mes: c.ref.mes, fonte: c.fonte, manual: textos, aceitar: !!aceitar })).then(function (x) {
+    if (x.manual) {
+      c.problema = x.manual; c.ultimos = textos;
+      c.textos = x.manual.parcial ? textos : [];
+      c.rascunho = '';
+      render(); window.scrollTo(0, 0); return;
+    }
+    S.coleta = null;
+    if (x.pendente) { render(); return perguntarMes(x.pendente).then(function () { S.rascSit = null; render(); }); }
+    x.ref = c.ref; S.rascSit = x; toast('Coleta salva. Agora é só revisar.'); render();
+  }, function () { render(); });
 }
 
 // Lê cada fonte escolhida (uma chamada por fonte; a leitura fica salva no rascunho do mês).
@@ -750,6 +952,7 @@ function mudouItem(i) {
   S.revSujo = S.revSujo || {};
   var d = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar };
   if (i.eventoManual) { d.evento = i.evento; d.eventoManual = true; }   // o evento só é salvo quando você mexe na caixa do evento
+  if (i.macroManual) { d.macro = i.macro; d.macroManual = true; }
   S.revSujo[i.chave] = d;
   S.revSalvando = 'pendente';
   clearTimeout(TIMER_RASC); TIMER_RASC = setTimeout(salvarRascunho, 1500);
@@ -818,6 +1021,9 @@ function aLancar() {
 }
 function telaRevisao() {
   var r = S.rev;
+  if (r.xp) r.xp.itens.forEach(function (i) { sugerirEventoMacro(i, 'xp'); });
+  if (r.thuany) r.thuany.itens.forEach(function (i) { sugerirEventoMacro(i, 'th'); });
+  if (r.nu) r.nu.itens.forEach(function (i) { sugerirEventoMacro(i, 'nu'); });
   var h = topo('Revisão', nomeMes(r), '<button class="chip" data-a="sairRevisao">‹ Voltar</button>');
   if (S.ocupado) return h + caixaCarga();
   if (S.resultado) return h + telaResultado();
@@ -841,7 +1047,13 @@ function telaRevisao() {
     h += c.ok ? '<div class="ok" style="font-size:13px">✓ Santander: soma lida ' + v(brl(c.somaLida)) + ' = total da fatura</div>'
       : '<div class="aviso">Santander: a soma lida (' + v(brl(c.somaLida)) + ') não bate com o total da fatura (' + v(brl(c.totalDaFatura)) + '). Confira os itens antes de lançar.</div>';
   }
-  if (xp && xp.jaExistemNoMes) h += '<div class="aviso">A ANO já tem ' + xp.jaExistemNoMes + ' lançamentos em ' + MESES[r.mes - 1].toLowerCase() + '. Os repetidos aparecem marcados abaixo.</div>';
+  var ja = xp && xp.jaExistemNoMes, jaN = ja && (typeof ja === 'number' ? ja : ja.total);
+  if (jaN) {
+    var orig = typeof ja === 'object' ? Object.keys(ja.porOrigem) : [];
+    var det = orig.length === 1 ? orig[0] : orig.map(function (o) { return o + ' ' + ja.porOrigem[o]; }).join(', ');
+    h += '<div class="aviso">Os gastos da família de ' + MESES[r.mes - 1].toLowerCase() + ' (aba ' + esc((ja && ja.aba) || 'ANO' + String(r.ano).slice(2)) + ') já têm ' + jaN + (jaN > 1 ? ' lançamentos' : ' lançamento') +
+      (det ? ' (' + esc(det) + ')' : '') + '. Os repetidos aparecem marcados abaixo.</div>';
+  }
   if (th && th.repetidosEntrePrints) h += '<div class="suave" style="font-size:12px">' + th.repetidosEntrePrints + ' movimento(s) apareciam em dois prints e foram contados uma vez.</div>';
 
   // duplicados
@@ -865,10 +1077,11 @@ function telaRevisao() {
       return '<div class="rev-item' + (xpPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('XP') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.estabelecimento) + '</b><div class="info">' + esc(String(i.data).slice(0, 5)) +
         (i.grupo ? ' · ' + i.grupo.itens.length + ' compras agrupadas' : '') + (i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
         '<div class="duas"><input data-c="revXP" data-v="' + k + ':nome" value="' + esc(i.nome) + '" placeholder="' + esc(i.estabelecimento) + '" aria-label="Nome amigável (vazio = nome da fatura)">' +
-        '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div></div>';
+        '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div>' + caixasEvento('xp', k, i) + '</div>';
     }).join('') + '</div>';
     h += '<div class="card" style="gap:0">' + '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarProntos"><div class="meio"><b>' + (r.mostrarProntos ? '▾ ' : '▸ ') + prontos.length + ' itens da XP já conhecidos</b><small>nome e categoria vêm do dicionário (Val_Unicos)</small></div><span class="valor">' + brl(soma(prontos)) + '</span></button>' +
-      (r.mostrarProntos ? prontos.map(function (i) { return '<div class="item">' + selo('XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento) + '</b><small>' + esc(String(i.data).slice(0, 5)) + ' · ' + esc(rotuloCat(i.categoria)) + (i.parcela !== '-' ? ' · ' + esc(i.parcela) : '') + (i.grupo ? ' · ' + i.grupo.itens.length + ' compras' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '') + '</div>';
+      (r.mostrarProntos ? prontos.map(function (i) { return '<div class="item">' + selo('XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento) + '</b><small>' + esc(String(i.data).slice(0, 5)) + ' · ' + esc(rotuloCat(i.categoria)) + (i.parcela !== '-' ? ' · ' + esc(i.parcela) : '') + (i.grupo ? ' · ' + i.grupo.itens.length + ' compras' : '') + tagEvento(i) + '</small></div><span class="valor">' + brl(i.valor) + '</span>' +
+        (((S.config && S.config.eventos) || []).length ? '<button class="chip peq-chip" data-a="eventoRev" data-v="xp:' + xp.itens.indexOf(i) + '">Evento</button>' : '') + '</div>'; }).join('') : '') + '</div>';
   }
 
   // Thuany
@@ -927,6 +1140,7 @@ function revThuany(i, k) {
   if (i.pessoa === 'Família') h += '<select data-c="revTh" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>';
   else if (i.pessoa === 'Trindade') h += '<div class="info">Só do Trindade, pago pela Thuany: ele devolve o valor inteiro (desconta do repasse). Aparece na tela pessoal dele.</div>';
   else if (i.pessoa) h += '<div class="info">Informativo: não entra no rateio. Vai para a planilha da Thuany e para a aba pessoal dela.</div>';
+  if (i.pessoa) h += caixasEvento('th', k, i);
   if (i.origem === 'DEB' && !i.grupo && i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe)))
     h += '<label class="info" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:18px;min-height:18px" data-c="revLembrar" data-v="' + k + '"' + (i.lembrar ? ' checked' : '') + '> Lembrar esta escolha para ' + esc(nucleo(i.descricao)) + '</label>';
   return h + '</div>';
@@ -937,12 +1151,12 @@ function revNu(i, k) {
   var h = '<div class="rev-item' + (nuPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('NU') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
     '<div class="chips peq">' + [['Trindade', 'Meu'], ['Família', 'Família'], ['Thuany', 'Thuany']].map(function (p) { return '<button class="chip ' + (i.pessoa === p[0] ? 'ativo' : '') + '" data-a="revNuPessoa" data-v="' + k + ':' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Trindade') {
-    h += '<div class="duas"><select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria pessoal">' + opcoesPessoais(i.categoria, 'Escolher categoria') + '</select>' +
-      (((S.config && S.config.eventos) || []).length ? '<select data-c="revNu" data-v="' + k + ':evento" aria-label="Evento">' + opcoesEventos(i.evento) + '</select>' : '') + '</div>';
+    h += '<select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria pessoal">' + opcoesPessoais(i.categoria, 'Escolher categoria') + '</select>';
   } else if (i.pessoa === 'Família') {
     h += '<select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria da família">' + opcoesCategorias(i.categoria, 'Escolher categoria da família') + '</select>' +
       '<div class="info">Vai para a ANO com o selo NU e entra no rateio.</div>';
   } else if (i.pessoa === 'Thuany') h += '<div class="info">Vai para a ANO como PESSOAL THUANY: ela te repassa o valor inteiro.</div>';
+  if (i.pessoa) h += caixasEvento('nu', k, i);
   return h + '</div>';
 }
 /** De quem é um item da revisão ou da lista do mês. */
@@ -955,7 +1169,7 @@ var ORIGEM_MOVEL = { NU: 1, MAN: 1, PIX: 1, SANTRI: 1 };
 /** Janela "Redefinir": de quem é + categoria (+ evento, se for gasto pessoal). alvo = { item, chave? | destino, ano, linha } */
 function abrirRedefinir(alvo) {
   var i = alvo.item, daThuany = alvo.destino === 'THUANY' || i.origem === 'SAN' || i.origem === 'DEB';
-  S.redef = { alvo: alvo, pessoa: pessoaDoItem(i), categoria: i.categoria && !/^PESSOAL/i.test(String(i.categoria).trim()) ? String(i.categoria).trim() : '', evento: i.evento || '',
+  S.redef = { alvo: alvo, pessoa: pessoaDoItem(i), categoria: i.categoria && !/^PESSOAL/i.test(String(i.categoria).trim()) ? String(i.categoria).trim() : '', evento: i.evento || '', macro: i.macro || '',
     opcoes: daThuany ? ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'] : ['Família', 'Trindade', 'Thuany'] };
   desenharRedefinir();
 }
@@ -964,8 +1178,9 @@ function desenharRedefinir() {
   var pessoalAba = d.pessoa === 'Trindade' && (d.alvo.destino === 'PESSOAL' || ORIGEM_MOVEIS(origem)) && !(d.alvo.destino === 'THUANY' || origem === 'SAN' || origem === 'DEB');
   var corpo = '<div class="chips rolar" id="rd-pessoa">' + d.opcoes.map(function (p) { return '<button class="chip ' + (p === d.pessoa ? 'ativo' : '') + '" data-a="redefPessoa" data-v="' + p + '">' + (p === 'Trindade' && origem === 'NU' ? 'Meu' : p) + '</button>'; }).join('') + '</div>';
   if (d.pessoa === 'Família') corpo += '<label class="campo">Categoria da família<select id="rd-cat">' + opcoesCategorias(catsFam(d.categoria), 'Escolher categoria') + '</select></label>';
-  if (pessoalAba) corpo += '<div class="duas"><label class="campo">Categoria pessoal<select id="rd-cat">' + opcoesPessoais(d.categoria, 'Escolher categoria') + '</select></label>' +
-    '<label class="campo">Evento<select id="rd-ev">' + opcoesEventos(d.evento) + '</select></label></div>';
+  if (pessoalAba) corpo += '<label class="campo">Categoria pessoal<select id="rd-cat">' + opcoesPessoais(d.categoria, 'Escolher categoria') + '</select></label>';
+  if (((S.config && S.config.eventos) || []).length) corpo += '<div class="duas"><label class="campo">Evento<select id="rd-ev">' + opcoesEventos(d.evento) + '</select></label>' +
+    '<label class="campo">Macro da viagem<select id="rd-ma">' + opcoesMacros(d.macro || macroSugerida(i.nome || i.estabelecimento || i.descricao, i.categoria)) + '</select></label></div>';
   var aviso = '';
   if ((d.alvo.destino === 'XP' || (!d.alvo.destino && origem === 'XP')) && !ORIGEM_MOVEIS(origem))
     aviso = 'Item da fatura XP: categoria e "de quem é" ficam no dicionário (Val_Unicos), então a mudança vale para todas as compras deste estabelecimento. Trindade = PESSOAL; Thuany = PESSOAL THUANY.';
@@ -979,8 +1194,8 @@ function desenharRedefinir() {
 function ORIGEM_MOVEIS(o) { return !!ORIGEM_MOVEL[o]; }
 function catsFam(c) { return c && (S.categorias || []).indexOf(c) >= 0 ? c : ''; }
 function salvarRedefinir() {
-  var d = S.redef, cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev');
-  var dados = Object.assign({ pessoa: d.pessoa, categoria: cat ? cat.value : '', evento: ev ? ev.value : null, origem: d.alvo.item.origem || '' },
+  var d = S.redef, cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev'), ma = document.getElementById('rd-ma');
+  var dados = Object.assign({ pessoa: d.pessoa, categoria: cat ? cat.value : '', evento: ev ? ev.value : null, macro: ev && ev.value && ma ? ma.value : (ev ? '' : null), origem: d.alvo.item.origem || '' },
     d.alvo.chave ? { chave: d.alvo.chave, revAno: d.alvo.revAno, revMes: d.alvo.revMes } : { destino: d.alvo.destino, ano: d.alvo.ano, linha: d.alvo.linha });
   if (cat && !cat.value) { toast('Escolha a categoria.'); return; }
   fecharFolha();
@@ -997,18 +1212,19 @@ function lancarRev(soConcluir) {
   if (!soConcluir) {
     if (r.xp) r.xp.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || xpPendente(i)) return;
-      dados.xp.push({ chave: i.chave, data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado });
+      dados.xp.push({ chave: i.chave, data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado,
+        evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
     });
     if (r.thuany) r.thuany.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || thPendente(i)) return;
       dados.thuany.push({ chave: i.chave, descricao: i.descricao, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
-        origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado });
+        origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado, evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
       if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '' });
     });
     if (r.nu) { dados.nu = []; r.nu.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || nuPendente(i)) return;
       dados.nu.push({ chave: i.chave, data: i.data, descricao: i.descricao, original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
-        categoria: i.pessoa === 'Thuany' ? '' : i.categoria, evento: i.pessoa === 'Trindade' ? (i.evento || '') : '', forcar: !!i.duplicado });
+        categoria: i.pessoa === 'Thuany' ? '' : i.categoria, evento: i.evento || '', macro: i.evento ? i.macro || '' : '', forcar: !!i.duplicado });
     }); }
   }
   dados.concluir = pend === 0;   // depois deste lançamento não sobra nada pendente
@@ -1070,8 +1286,13 @@ function telaManual() {
     '<label class="campo">Forma de pagamento</label>' + chips('forma', formas) +
     '<label class="campo">De quem é</label>' + chips('pessoa', pessoas) +
     (m.pessoa === 'Família' ? '<label class="campo">Categoria da família<select id="m-cat">' + opcoesCategorias(m.categoria, 'Escolher categoria') + '</select></label>' : '') +
-    (pessoalMeu ? '<div class="duas"><label class="campo">Categoria pessoal<select id="m-cat">' + opcoesPessoais(m.categoria, 'Escolher categoria') + '</select></label>' +
-      '<label class="campo">Evento<select id="m-evento">' + opcoesEventos(m.evento != null ? m.evento : eventoDaData(m.data || hojeISO())) + '</select></label></div>' : '') +
+    (pessoalMeu ? '<label class="campo">Categoria pessoal<select id="m-cat">' + opcoesPessoais(m.categoria, 'Escolher categoria') + '</select></label>' : '') +
+    (((S.config && S.config.eventos) || []).length ? (function () {
+      var dono = m.pessoa === 'Família' ? 'Família' : m.pessoa === 'Trindade' ? 'Trindade' : 'Thuany';
+      var ev = m.evento != null ? m.evento : eventoDaData(m.data || hojeISO(), dono);
+      return '<div class="duas"><label class="campo">Evento<select id="m-evento">' + opcoesEventos(ev) + '</select></label>' +
+        (ev ? '<label class="campo">Macro da viagem<select id="m-macro">' + opcoesMacros(m.macro || macroSugerida('', m.categoria)) + '</select></label>' : '<span></span>') + '</div>';
+    })() : '') +
     '<label class="campo">Parcelas' + parc + '</label>' +
     '<span class="suave" style="font-size:12px;line-height:1.45">' + explicaManual(m) + '</span>' +
     '<button class="botao" data-a="salvarManual">Salvar lançamento</button></div>';
@@ -1099,16 +1320,16 @@ function salvarManual() {
   var d = document.getElementById('m-data').value.split('-');
   var precisaCat = m.pessoa === 'Família' || (m.pessoa === 'Trindade' && m.quemPagou === 'Trindade');
   var cat = precisaCat ? (document.getElementById('m-cat') || {}).value : '';
-  var ev = document.getElementById('m-evento') ? document.getElementById('m-evento').value : '';
+  var ev = document.getElementById('m-evento') ? document.getElementById('m-evento').value : '', ma = ev && document.getElementById('m-macro') ? document.getElementById('m-macro').value : '';
   if (!(valor > 0) || !desc || (precisaCat && !cat)) { toast('Preencha valor, descrição' + (precisaCat ? ' e categoria' : '') + '.'); return; }
   var dados = { ano: r.ano, mes: r.mes, quemPagou: m.quemPagou, pessoa: m.pessoa, descricao: desc, valor: valor, data: d[2] + '/' + d[1] + '/' + d[0],
-    categoria: cat, parcelas: m.parcelas, forma: m.forma, evento: ev };
+    categoria: cat, parcelas: m.parcelas, forma: m.forma, evento: ev, macro: ma };
   comCarga('Conferindo…', api('lancarManual', Object.assign({ simular: true }, dados))).then(function (sim) {
     if (sim.duplicados && sim.duplicados.length && !confirm('Parece que este lançamento já existe. Lançar mesmo assim?')) return;
     if (sim.duplicados && sim.duplicados.length) dados.forcar = true;
     return comCarga('Gravando…', api('lancarManual', Object.assign({ simular: false }, dados))).then(function (res) {
       toast('Lançado em ' + MESES[r.mes - 1].toLowerCase() + '.' + (res && res.aviso ? ' ' + res.aviso : ''));
-      S.manual.categoria = ''; S.manual.evento = null; S.fixos = null; S.lanc = null; render();
+      S.manual.categoria = ''; S.manual.evento = null; S.manual.macro = ''; S.fixos = null; S.lanc = null; render();
     });
   }).catch(function () { });
 }
@@ -1164,9 +1385,15 @@ function telaAjustes() {
       (g === 'Taxas' ? '' : '<button class="chip" data-a="tirarCatPes" data-v="' + esc(g) + '">Tirar</button>') + '</span></div>';
   }).join('') + '<span class="suave" style="font-size:12px">"Família" não é categoria: é a opção que manda o gasto para a ANO, com as categorias da família.</span>' +
     '<button class="botao sec peq" data-a="novaCatPes">+ Nova categoria pessoal</button></div>';
-  h += '<div class="card">' + cab('Eventos', 'viagens e períodos: gastos pessoais nessas datas já vêm marcados', true) + ((c.eventos || []).length ? c.eventos.map(function (e, i) {
-    return '<div class="ajuste"><div class="meio"><span>' + esc(e.nome) + '</span><small>' + esc(dataCurta(e.inicio)) + ' a ' + esc(dataCurta(e.fim)) + '</small></div><button class="x" data-a="tirarEvento" data-v="' + i + '" aria-label="Remover">×</button></div>';
+  h += '<div class="card">' + cab('Eventos', 'viagens e períodos: os gastos nessas datas, de quem estiver marcado, já vêm com o evento', true) + ((c.eventos || []).length ? c.eventos.map(function (e, i) {
+    var vp = valePara(e);
+    return '<div class="ajuste" style="flex-wrap:wrap"><div class="meio"><span>' + esc(e.nome) + '</span><small>' + esc(dataCurta(e.inicio)) + ' a ' + esc(dataCurta(e.fim)) + '</small></div><button class="x" data-a="tirarEvento" data-v="' + i + '" aria-label="Remover">×</button>' +
+      '<div class="chips peq" style="width:100%"><span class="suave" style="font-size:12px;align-self:center">vale para</span>' + ['Trindade', 'Thuany', 'Família'].map(function (q) {
+        return '<button class="chip ' + (vp.indexOf(q) >= 0 ? 'ativo' : '') + '" data-a="evValePara" data-v="' + i + ':' + q + '">' + q + '</button>'; }).join('') + '</div></div>';
   }).join('') : '<span class="suave" style="font-size:13px">Nenhum evento.</span>') + '<button class="botao sec peq" data-a="novoEvento">+ Novo evento</button></div>';
+  h += sanfona('macros', 'Macros da viagem', macrosViagem().length + ' macros · em que foi gasto o dinheiro de um evento', macrosViagem().map(function (g, i) {
+    return '<div class="ajuste"><div class="meio"><span>' + esc(g) + '</span></div>' + (g === 'Outros' ? '' : '<button class="x" data-a="tirarMacro" data-v="' + i + '" aria-label="Remover">×</button>') + '</div>';
+  }).join('') + '<button class="botao sec peq" data-a="novaMacro">+ Nova macro</button>');
   h += sanfona('palavrasPes', 'Palavras-chave das sugestões · pessoal', (c.palavrasPessoais || []).length + ' palavras · gasto do Nubank cujo nome contém a palavra', (c.palavrasPessoais || []).map(function (g, i) {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.palavra) + '</span><small>' + esc(g.categoria) + '</small></div><button class="x" data-a="tirarPalavraPes" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') + '<button class="botao sec peq" data-a="novaPalavraPes">+ Nova palavra-chave</button>');
@@ -1221,6 +1448,11 @@ function fecharFolha() { var f = document.getElementById('fundo'); if (f) f.remo
 // ------------------------------------------------------------------ eventos
 
 var ACOES = {
+  abrirColeta: function (el, ev) { ev.preventDefault(); abrirColeta(el.getAttribute('data-v')); },
+  copiarColeta: function (el) { var n = document.getElementById('txt-' + el.getAttribute('data-v')); if (n) copiarTexto(n.textContent); },
+  conferirColeta: function (el) { conferirColeta(el.getAttribute('data-v') === 'aceitar'); },
+  recomecarColeta: function () { S.coleta.textos = []; S.coleta.problema = null; S.coleta.rascunho = ''; S.erro = null; render(); },
+  fecharColeta: function () { S.coleta = null; S.erro = null; render(); },
   aba: function (el) {
     if (S.aba === 'revisao') salvarRascunho();
     var de = S.aba, para = el.getAttribute('data-v');
@@ -1253,10 +1485,30 @@ var ACOES = {
   },
   redefLancado: function (el) { var r = S.rev, i = r.lancados[+el.getAttribute('data-v')]; abrirRedefinir({ item: i, chave: i.chave, revAno: r.ano, revMes: r.mes }); },
   redefLanc: function () { var i = S.lanc.itens.filter(function (x) { return x.id === S.lancAberto; })[0]; if (i) abrirRedefinir({ item: i, destino: i.destino, ano: S.ref.ano, linha: i.linha }); },
-  redefPessoa: function (el) { var cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev'); if (ev) S.redef.evento = ev.value;
+  redefPessoa: function (el) { var cat = document.getElementById('rd-cat'), ev = document.getElementById('rd-ev'), ma = document.getElementById('rd-ma'); if (ev) S.redef.evento = ev.value; if (ma) S.redef.macro = ma.value;
     var p = el.getAttribute('data-v'); if (p !== S.redef.pessoa) { S.redef.pessoa = p; S.redef.categoria = ''; } else if (cat) S.redef.categoria = cat.value; desenharRedefinir(); },
   salvarRedef: salvarRedefinir,
   nada: function () { },
+  eventoRev: function (el) {   // evento de um item da XP já conhecido (lista recolhida)
+    var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[1]]; S.evRev = i;
+    folha('<h3>Evento · ' + esc(i.nome || i.estabelecimento) + '</h3><div class="duas"><label class="campo">Evento<select id="er-ev">' + opcoesEventos(i.evento) + '</select></label>' +
+      '<label class="campo">Macro da viagem<select id="er-ma">' + opcoesMacros(i.macro || macroSugerida(i.nome || i.estabelecimento, i.categoria)) + '</select></label></div>' +
+      '<button class="botao" data-a="salvarEventoRev">Salvar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarEventoRev: function () {
+    var i = S.evRev; i.evento = document.getElementById('er-ev').value; i.macro = i.evento ? document.getElementById('er-ma').value : '';
+    i.eventoManual = true; i.macroManual = true; fecharFolha(); mudouItem(i); render();
+  },
+  eventoLanc: function () {
+    var i = S.lanc.itens.filter(function (x) { return x.id === S.lancAberto; })[0]; if (!i) return; S.evLanc = i;
+    folha('<h3>Evento · ' + esc(semParcelaUnica(i.descricao)) + '</h3><div class="duas"><label class="campo">Evento<select id="el-ev">' + opcoesEventos(i.evento) + '</select></label>' +
+      '<label class="campo">Macro da viagem<select id="el-ma">' + opcoesMacros(i.macro || macroSugerida(i.descricao, i.categoria)) + '</select></label></div>' +
+      '<button class="botao" data-a="salvarEventoLanc">Salvar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarEventoLanc: function () {
+    var i = S.evLanc, ev = document.getElementById('el-ev').value, ma = ev ? document.getElementById('el-ma').value : ''; fecharFolha();
+    comCarga('Salvando…', api('definirEvento', { destino: i.destino, ano: S.ref.ano, linha: i.linha, evento: ev, macro: ma })).then(function (r) { toast('Feito · ' + r.alcance); S.lanc = null; render(); }, function () { });
+  },
   tentarDeNovo: function (el) { delete S.falhou[el.getAttribute('data-v')]; S.erro = null; render(); },
   limparGrupo: function () { S.lancFiltro.grupo = null; render(); },
   filtroOrigem: function (el) { S.lancFiltro.origem = el.getAttribute('data-v'); render(); },
@@ -1313,7 +1565,7 @@ var ACOES = {
         if (S.manual.quemPagou === 'Trindade' && S.manual.pessoa === 'Mãe Thuany') S.manual.pessoa = 'Família';
         S.manual.forma = S.manual.quemPagou === 'Trindade' ? (S.manual.forma === 'Cartão' ? 'Santander' : S.manual.forma) : (S.manual.forma === 'Santander' ? 'Cartão' : S.manual.forma);
       }
-      if (p[0] === 'pessoa' || p[0] === 'quemPagou') S.manual.categoria = '';
+      if (p[0] === 'pessoa' || p[0] === 'quemPagou') { S.manual.categoria = ''; S.manual.evento = null; S.manual.macro = ''; }
       render(); });
   },
   salvarManual: salvarManual,
@@ -1410,6 +1662,7 @@ var ACOES = {
     comCarga('Fazendo a virada… (pode levar 1 minuto)', api('virarAno', { ano: ano, simular: false })).then(function () { toast('Virada feita.'); carregarInicio(); });
   },
   sanfona: function (el) { var id = el.getAttribute('data-v'); S.sanfonas = S.sanfonas || {}; S.sanfonas[id] = !S.sanfonas[id]; render(); },
+  abrirEv: function (el) { var id = el.getAttribute('data-v'); S.abertosEv = S.abertosEv || {}; S.abertosEv[id] = !S.abertosEv[id]; render(); },
   eventosSep: function (el) { S.eventosSeparados = el.getAttribute('data-v') === '1'; render(); },
   abrirPes: function (el) { var n = el.getAttribute('data-v'); S.abertosPes = S.abertosPes || {}; S.abertosPes[n] = !S.abertosPes[n]; render(); },
   novaCatPes: function () {
@@ -1436,14 +1689,32 @@ var ACOES = {
     comCarga('Renomeando…', api('renomearCategoriaPessoal', { de: de, para: para })).then(function (r) { var fam = S.config.categoriasFamilia; S.config = r.config; S.config.categoriasFamilia = fam; toast(r.trocados + ' gasto(s) atualizado(s).'); render(); });
   },
   novoEvento: function () {
-    folha('<h3>Novo evento</h3><label class="campo">Nome<input id="ne-n" placeholder="Ex.: Viagem SJC"></label><div class="duas"><label class="campo">Início<input id="ne-i" type="date"></label><label class="campo">Fim<input id="ne-f" type="date"></label></div>' +
-      '<span class="suave" style="font-size:12px">Gastos pessoais (Nubank e manuais) com data dentro do período já vêm marcados com o evento. A categoria continua normal.</span>' +
+    folha('<h3>Novo evento</h3><label class="campo">Nome<input id="ne-n" placeholder="Ex.: Férias em família"></label><div class="duas"><label class="campo">Início<input id="ne-i" type="date"></label><label class="campo">Fim<input id="ne-f" type="date"></label></div>' +
+      '<label class="campo">Vale para</label><div class="chips peq" id="ne-vp">' + ['Trindade', 'Thuany', 'Família'].map(function (q) { return '<button class="chip" data-a="alternarChip" data-v="' + q + '">' + q + '</button>'; }).join('') + '</div>' +
+      '<span class="suave" style="font-size:12px">Os gastos de quem estiver marcado, com data dentro do período, já vêm com o evento. Viagem a trabalho: só Trindade. A categoria continua normal e o repasse não muda.</span>' +
       '<button class="botao" data-a="salvarEvento">Criar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
   },
   salvarEvento: function () {
     var n = document.getElementById('ne-n').value.trim(), i = document.getElementById('ne-i').value, f = document.getElementById('ne-f').value;
+    var vp = Array.prototype.map.call(document.querySelectorAll('#ne-vp .chip.ativo'), function (b) { return b.getAttribute('data-v'); });
     if (!n || !i || !f || f < i) { toast('Preencha nome, início e fim (fim depois do início).'); return; }
-    fecharFolha(); salvarCfg({ eventos: (S.config.eventos || []).concat([{ nome: n, inicio: i, fim: f }]) }); render();
+    if (!vp.length) { toast('Marque para quem o evento vale.'); return; }
+    fecharFolha(); salvarCfg({ eventos: (S.config.eventos || []).concat([{ nome: n, inicio: i, fim: f, valePara: vp }]) }); render();
+  },
+  alternarChip: function (el) { el.classList.toggle('ativo'); },
+  evValePara: function (el) {
+    var p = el.getAttribute('data-v').split(':'), l = (S.config.eventos || []).map(function (e) { return Object.assign({}, e); }), e = l[+p[0]], vp = valePara(e).slice();
+    var k = vp.indexOf(p[1]); if (k >= 0) vp.splice(k, 1); else vp.push(p[1]);
+    if (!vp.length) { toast('O evento precisa valer para alguém.'); return; }
+    e.valePara = vp; salvarCfg({ eventos: l }); render();
+  },
+  tirarMacro: function (el) { var l = macrosViagem().slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ macrosViagem: l }); render(); },
+  novaMacro: function () {
+    folha('<h3>Nova macro da viagem</h3><label class="campo">Nome<input id="nm-n" placeholder="Ex.: Aluguel de carro"></label><button class="botao" data-a="salvarMacro">Criar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarMacro: function () {
+    var n = document.getElementById('nm-n').value.trim(); if (!n) { toast('Dê um nome.'); return; }
+    var l = macrosViagem().filter(function (x) { return x !== 'Outros'; }).concat([n, 'Outros']); fecharFolha(); salvarCfg({ macrosViagem: l }); render();
   },
   tirarEvento: function (el) { var l = (S.config.eventos || []).slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ eventos: l }); render(); },
   tirarPalavraPes: function (el) { var l = (S.config.palavrasPessoais || []).slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ palavrasPessoais: l }); render(); },
@@ -1462,9 +1733,10 @@ var ACOES = {
 function keepCampos(fn) {   // preserva o que já foi digitado no formulário manual ao trocar um chip
   var ids = ['m-valor', 'm-desc', 'm-data'], vals = {};
   ids.forEach(function (i) { var e = document.getElementById(i); if (e) vals[i] = e.value; });
-  var c = document.getElementById('m-cat'), ev = document.getElementById('m-evento');
+  var c = document.getElementById('m-cat'), ev = document.getElementById('m-evento'), ma = document.getElementById('m-macro');
   if (c) S.manual.categoria = c.value;
   if (ev) S.manual.evento = ev.value;
+  if (ma) S.manual.macro = ma.value;
   fn();
   ids.forEach(function (i) { var e = document.getElementById(i); if (e && vals[i] != null) e.value = vals[i]; });
 }
@@ -1476,6 +1748,13 @@ var MUDANCAS = {
   revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
   revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },
   revNu: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; i[p[1]] = el.value; i.mexido = true; if (p[1] === 'evento') i.eventoManual = true; mudouItem(i); render(); },
+  revEv: function (el) {
+    var p = el.getAttribute('data-v').split(':'), lista = { xp: S.rev.xp, th: S.rev.thuany, nu: S.rev.nu }[p[0]].itens, i = lista[+p[1]];
+    i[p[2]] = el.value; i[p[2] + 'Manual'] = true;
+    if (p[2] === 'evento') { i.macroManual = false; i.macro = el.value ? macroSugerida(i.nome || i.estabelecimento || i.descricao, i.categoria) : ''; }
+    if (p[0] === 'nu') i.mexido = true;
+    mudouItem(i); render();
+  },
   revLembrar: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.lembrar = el.checked; mudouItem(i); },
   cfgNum: function (el) { var n = lerValor(el.value); if (!(n >= 0)) { toast('Valor inválido'); return; } var o = {}; o[el.getAttribute('data-v')] = n; salvarCfg(o); },
   cfgInvMes: function (el) {

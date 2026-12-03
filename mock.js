@@ -10,7 +10,8 @@
     regrasAgrupamento: [{ padrao: '*SPOTIFY*', nome: 'SPOTIFY (Assinatura)' }, { padrao: '*APPLE*', nome: 'APPLE' }, { padrao: 'IFD*|IFOOD*', nome: 'IFOOD {MES}' }],
     agruparMesmoEstabelecimento: true, regrasAprendidas: [], investimentos: {}, guardadoDesde: '2026-11', grupos: {},
     categoriasPessoais: ['Barbearia', 'Lanches', 'Assinaturas', 'Compras', 'Ifood', 'Uber', 'Presentes', 'Café/Lanche', 'Cursos/Livros', 'Academia', 'Taxas'],
-    eventos: [{ nome: 'Viagem SJC', inicio: '2026-11-02', fim: '2026-11-07' }], palavrasPessoais: [{ palavra: 'UBER', categoria: 'Uber' }, { palavra: 'PAOBOM', categoria: 'Lanches' }],
+    eventos: [{ nome: 'Viagem SJC', inicio: '2026-11-02', fim: '2026-11-07', valePara: ['Trindade'] }, { nome: 'Férias em família', inicio: '2026-11-04', fim: '2026-11-06', valePara: ['Trindade', 'Thuany', 'Família'] }],
+    macrosViagem: ['Transporte', 'Hospedagem', 'Alimentação', 'Passeios', 'Compras', 'Presentes e lembranças', 'Taxas e seguros', 'Outros'], palavrasPessoais: [{ palavra: 'UBER', categoria: 'Uber' }, { palavra: 'PAOBOM', categoria: 'Lanches' }],
     palavrasChave: [{ palavra: 'SORVET', categoria: 'CAFÉ DA TARDE' }]
   }));
   var CATS = ['DESPESAS CASA', 'IFOOD', 'RESTAURANTE', 'COMER FORA', 'CAFÉ DA TARDE', 'MERCADO', 'AÇOUGUE', 'PADARIA', 'SOPHIE - Educação', 'SOPHIE - Parquinhos',
@@ -49,10 +50,12 @@
   thuany.push({ linha: thuany.length + 3, descricao: 'Remédio do Trindade', pessoa: 'Só Trindade', categoria: '', valores: { 202611: 38.5 } });
   var detalhes = { 'IFOOD NOVEMBRO': [{ origem: 'SAN', data: '02/11/2026', descricao: 'IFD*RESTAURANTE A', valor: 80 }, { origem: 'SAN', data: '09/11/2026', descricao: 'IFD*PIZZARIA B', valor: 64.5 }] };
 
+  var eventosTrilha = {};   // demonstração: algumas compras da família de novembro marcadas com "Férias em família"
+  xp.forEach(function (x) { if (x.k === 202611 && /Restaurante|Posto|Cinema/.test(x.nome)) eventosTrilha['XP|2026|' + x.linha] = { evento: 'Férias em família', macro: '' }; });
   function mesesDisp() { var m = {}; xp.forEach(function (x) { m[x.k] = 1; }); return Object.keys(m).map(Number).sort().map(function (k) { return { ano: Math.floor(k / 100), mes: k % 100 }; }); }
   function painel(a, m, etapa) {
     var c = JSON.parse(JSON.stringify(cfg)); c.categoriasFamilia = CATS.slice(0, 24);
-    var p = calcularPainel_({ xp: xp, thuany: thuany, pessoal: pessoal }, c, a, m, { etapa: etapa || 'completo' });
+    var p = calcularPainel_({ xp: xp, thuany: thuany, pessoal: pessoal, eventos: eventosTrilha }, c, a, m, { etapa: etapa || 'completo' });
     p.tempos = { cache: Math.random() > .5, lerXP: 900, lerThuany: 600, calcular: 40, total: 1600 };
     p.repasseFeito = repasses[a + '-' + m] || null;
     p.situacao = a * 100 + m < 202611 ? { xp: true, san: true, deb: true, nu: true, antigo: true } : { xp: !/aberto/.test(location.search), san: true, deb: false, nu: false,
@@ -79,6 +82,12 @@
     if (acao === 'lerFonte' && /mesErrado/.test(location.search) && d.modo !== 'adicionar') {
       var id = 'p' + Date.now(); pendentes[id] = { fonte: d.fonte, leitura: { arquivo: d.nome, quando: new Date().toISOString(), resumo: 'lido', dados: d } };
       return demora({ pendente: { id: id, fonte: d.fonte, arquivo: d.nome, ref: { ano: d.ano, mes: d.mes }, detectado: somarMeses_(d.ano, d.mes, -1), motivos: ['a data das compras indica ' + MESES[(d.mes + 10) % 12].toLowerCase() + '/' + d.ano] } }, 600);
+    }
+    if (acao === 'lerFonte' && d.manual) {   // coleta manual: mesma conferência do servidor (Manual.gs)
+      var cm = coletaManual_(d.fonte, d, d.ano, d.mes);
+      if (cm.problema) return demora({ manual: cm.problema }, 500);
+      rasc.leituras[d.fonte] = { arquivo: 'coleta manual', quando: new Date().toISOString(), resumo: 'coleta manual · ' + (d.fonte === 'SAN' ? cm.leitura.tabela.length + ' linhas · ' + (cm.leitura.conferencia.ok ? '✓ soma confere' : '⚠ soma não confere') : cm.leitura.tabela.length + ' movimentos'), dados: d };
+      return demora(sitRasc(), 600);
     }
     if (acao === 'lerFonte') {
       rasc.leituras[d.fonte] = { arquivo: d.nome, quando: new Date().toISOString(), resumo: d.fonte === 'XP' ? 'CSV lido' : d.fonte === 'SAN' ? '6 linhas · ✓ soma confere' : '4 movimentos', dados: d };

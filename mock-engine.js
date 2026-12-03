@@ -451,22 +451,25 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
   var alerta = cfg.alertaVariacao || 0.10;
 
   // ---- itens da família por mês (XP + Thuany "Trindade")
-  var porMes = {};   // k -> [{fonte, desc, valor, categoria}]
+  var porMes = {};   // k -> [{fonte, desc, valor, categoria, evento, macro}]
+  var EV = reg.eventos || {};   // 'XP|ano|linha' / 'THUANY|ano|linha' -> {evento, macro} (trilha do app)
   function add(k, it) { (porMes[k] = porMes[k] || []).push(it); }
   reg.xp.forEach(function (x) {
-    var c = fam[norm_(x.categoria)];
-    if (c) add(x.k, { fonte: 'XP', desc: x.nome || x.estab, valor: x.valor, categoria: c });
+    var c = fam[norm_(x.categoria)], e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
+    if (c) add(x.k, { fonte: origemXP_(x), desc: x.nome || x.estab, valor: x.valor, categoria: c, evento: e.evento || '', macro: e.macro || '', data: x.data });
   });
   reg.thuany.forEach(function (t) {
     if (t.pessoa !== 'Trindade') return;
     var c = fam[norm_(t.categoria)] || (t.categoria ? null : 'COMPRAS');   // família sem categoria: conta em Compras (raro)
     if (!c) return;
-    Object.keys(t.valores).forEach(function (k) { add(+k, { fonte: 'SAN', desc: t.descricao, valor: t.valores[k], categoria: c }); });
+    var e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
+    Object.keys(t.valores).forEach(function (k) { add(+k, { fonte: 'SAN', desc: t.descricao, valor: t.valores[k], categoria: c, evento: e.evento || '', macro: e.macro || '' }); });
   });
 
-  function totaisDoMes(k) {
+  function totaisDoMes(k, semEventos) {
     var g = {};
     (porMes[k] || []).forEach(function (it) {
+      if (semEventos && it.evento) return;
       var gd = grupoDe_(it.categoria, cfg.grupos);
       var G = g[gd.grupo] = g[gd.grupo] || { total: 0, subs: {}, itens: {} };
       G.total += it.valor;
@@ -476,9 +479,12 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     return g;
   }
   var mesesAnt = []; for (var i = 1; i <= 12; i++) mesesAnt.push(somarMesChave_(K, -i));
-  var atual = totaisDoMes(K), hist = mesesAnt.map(totaisDoMes);
+  var hist = mesesAnt.map(function (k) { return totaisDoMes(k); });
   var kAnoPassado = somarMesChave_(K, -12);
+  var media12 = r2_(mesesAnt.reduce(function (s, k) { return s + (porMes[k] || []).reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / 12);
 
+  // grupos, total e "o que mudou" do mês; a visão "sem eventos" tira do mês os gastos marcados com evento (a média não muda)
+  function montarMes(atual) {
   // ---- grupos com subcategorias
   var nomes = {};
   [atual].concat(hist).forEach(function (m) { Object.keys(m).forEach(function (n) { nomes[n] = 1; }); });
@@ -509,7 +515,6 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
   grupos.sort(function (a, b) { return b.valor - a.valor; });
 
   var total = r2_(grupos.reduce(function (s, g) { return s + g.valor; }, 0));
-  var media12 = r2_(mesesAnt.reduce(function (s, k) { return s + (porMes[k] || []).reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / 12);
   var totalAnoPassado = r2_((porMes[kAnoPassado] || []).reduce(function (a, it) { return a + it.valor; }, 0));
 
   // ---- o que mudou (≥ alerta), com a subcategoria que mais pesou
@@ -522,6 +527,17 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
           variacao: maior.media ? maior.diferenca / maior.media : null } : null };
     })
     .sort(function (a, b) { return Math.abs(b.diferenca) - Math.abs(a.diferenca); });
+  return { grupos: grupos, total: total, totalAnoPassado: totalAnoPassado, mudancas: mudancas };
+  }
+  var mm = montarMes(totaisDoMes(K)), grupos = mm.grupos, total = mm.total, totalAnoPassado = mm.totalAnoPassado, mudancas = mm.mudancas;
+  var temEventoNoMes = (porMes[K] || []).some(function (it) { return it.evento; });
+  var semEventos = null;
+  if (temEventoNoMes) {
+    var ms = montarMes(totaisDoMes(K, true));
+    semEventos = { total: ms.total, grupos: ms.grupos, mudancas: ms.mudancas, variacaoMedia: media12 ? (ms.total - media12) / media12 : null,
+      variacaoAnoPassado: ms.totalAnoPassado ? (ms.total - ms.totalAnoPassado) / ms.totalAnoPassado : null };
+  }
+  var eventosFamilia = etapa === 'essencial' ? null : resumirEventos_(porMes, K, cfg);
 
   // ---- repasse
   function somaXP(k, filtro) { return r2_(reg.xp.filter(function (x) { return x.k === k && filtro(x); }).reduce(function (s, x) { return s + x.valor; }, 0)); }
@@ -683,7 +699,7 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     thuanyNoXP: lista(reg.xp.filter(function (x) { return x.k === K && norm_(x.categoria) === 'PESSOAL THUANY'; })
       .map(function (x) { return { nome: x.nome || x.estab, valor: x.valor, origem: 'XP' }; })),
     thuany: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Meu' && t.valores[K] != null; })
-      .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; })),
+      .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN', evento: (EV['THUANY|' + t.ano + '|' + t.linha] || {}).evento || '' }; })),
     mae: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Mãe' && t.valores[K] != null; })
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; })),
     soTrindade: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Só Trindade' && t.valores[K] != null; })
@@ -704,7 +720,8 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     grupos: grupos, mudancas: mudancas, serie: serie,
     repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, soTrindade: soTri, inicial: inicial,
       investimento: investimento, final: r2_(inicial - investimento) },
-    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri
+    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri,
+    eventos: eventosFamilia, semEventos: etapa === 'essencial' ? null : semEventos
   };
 }
 
@@ -714,14 +731,16 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
  */
 function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   var ENC = /MULTA|JUROS|\bIOF\b|ENCARGO|REFINANCIAMENTO|TARIFA|ANUIDADE/i;
+  var EV = reg.eventos || {};
   function itensDe(k) {
     var out = [];
     (reg.pessoal || []).forEach(function (r) { if (r.k === k) out.push({ nome: r.desc, valor: r.valor, categoria: r.categoria || 'Sem categoria', evento: r.evento || '',
-      origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha }); });
-    reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') out.push({ nome: x.nome || x.estab, valor: x.valor,
-      categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: '', origem: 'XP', parcela: x.parcela, data: x.data }); });
-    reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) out.push({ nome: t.descricao, valor: t.valores[k],
-      categoria: 'Pago pela Thuany', evento: '', origem: 'SAN', parcela: '-', data: '' }); });
+      macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha }); });
+    reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') { var e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
+      out.push({ nome: x.nome || x.estab, valor: x.valor, categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: e.evento || '', macro: e.macro || '',
+        origem: origemXP_(x), parcela: x.parcela, data: x.data }); } });
+    reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) { var e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
+      out.push({ nome: t.descricao, valor: t.valores[k], categoria: 'Pago pela Thuany', evento: e.evento || '', macro: e.macro || '', origem: 'SAN', parcela: '-', data: '' }); } });
     return out;
   }
   var atual = itensDe(K), hist = mesesAnt.map(itensDe);
@@ -733,9 +752,14 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
     var c = porCat[n]; c.valor = r2_(c.valor); c.media = comDados ? r2_((c.hist || 0) / comDados) : null; delete c.hist;
     c.itens.sort(function (a, b) { return b.valor - a.valor; }); return c;
   }).filter(function (c) { return c.valor > 0 || c.media; }).sort(function (a, b) { return b.valor - a.valor; });
+  // eventos: os do mês, com o total de todos os meses (uma viagem pode cruzar dois meses)
+  var porMesP = {}, ks = {};
+  (reg.pessoal || []).forEach(function (r) { ks[r.k] = 1; }); reg.xp.forEach(function (x) { ks[x.k] = 1; });
+  reg.thuany.forEach(function (t) { Object.keys(t.valores).forEach(function (k) { ks[k] = 1; }); });
+  Object.keys(ks).forEach(function (k) { porMesP[k] = itensDe(+k); });
+  var eventosLista = resumirEventos_(porMesP, K, cfg);
   var eventos = {};
-  atual.forEach(function (it) { if (!it.evento) return; var e = eventos[it.evento] = eventos[it.evento] || { nome: it.evento, total: 0, porCategoria: {} };
-    e.total += it.valor; e.porCategoria[it.categoria] = r2_((e.porCategoria[it.categoria] || 0) + it.valor); });
+  atual.forEach(function (it) { if (!it.evento) return; var e = eventos[it.evento] = eventos[it.evento] || { nome: it.evento, total: 0 }; e.total += it.valor; });
   // parcelas que ainda vão cair (próximos 6 meses): linhas já gravadas para meses futuros (manual parcelado) e,
   // para o Nubank, a projeção a partir da última fatura lançada (cada fatura traz só a parcela do mês)
   var futuras = [], kNu = 0;
@@ -754,7 +778,7 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   var total = r2_(atual.reduce(function (s, it) { return s + it.valor; }, 0));
   var media = comDados ? r2_(hist.reduce(function (s, h) { return s + h.reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / comDados) : null;
   return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias,
-    eventos: Object.keys(eventos).map(function (k) { eventos[k].total = r2_(eventos[k].total); return eventos[k]; }),
+    eventos: eventosLista,
     totalEventos: r2_(Object.keys(eventos).reduce(function (s, k) { return s + eventos[k].total; }, 0)), futuras: futuras };
 }
 
@@ -793,6 +817,7 @@ function obterRegistros_(anos) {
   reg.thuany = lerRegistrosThuany_(anos);
   tempos.lerThuany = Date.now() - t; t = Date.now();
   reg.pessoal = lerRegistrosPessoal_();
+  reg.eventos = lerEventosDaTrilha_();
   tempos.lerPessoal = Date.now() - t; t = Date.now();
   var familia = lerCategoriasFamilia_();
   gravarCacheGrande_(chave, { reg: reg, familia: familia });
@@ -849,6 +874,19 @@ function situacaoDoMes_(ano, mes, cfg) {
 function chaveSituacao_(ano, mes) { return 'sit:' + idsPlanilhas_() + ':' + ano + '-' + mes + ':' + versaoCache_(); }
 function esquecerSituacao_(ano, mes) { try { CacheService.getScriptCache().remove(chaveSituacao_(ano, mes)); } catch (e) { } }
 
+/** Evento e macro dos itens da ANO e da Thuany, guardados na trilha (App_Itens): 'XP|2026|972' -> {evento, macro}. */
+function lerEventosDaTrilha_() {
+  var out = {};
+  try {
+    lerItens_().linhas.forEach(function (l) {
+      if (l.situacao === 'desfeito' || (l.destino !== 'XP' && l.destino !== 'THUANY')) return;
+      var k = l.destino + '|' + l.ano + '|' + l.linha;
+      if (l.evento) out[k] = { evento: l.evento, macro: l.macro || '' }; else if (out[k] && l.situacao !== 'evento') delete out[k];
+    });
+  } catch (e) { }
+  return out;
+}
+
 /** Lista oficial com memória (invalidada a cada gravação, como os registros). */
 function categoriasOficiaisCache_() {
   var k = 'cats:' + idsPlanilhas_() + ':' + versaoCache_(), c = null;
@@ -889,7 +927,7 @@ function lerRegistrosXP_(anos) {
     v.forEach(function (l, i) {
       var m = MESES.indexOf(norm_(l[0])); if (m < 0) return;
       var valor = numero_(l[4]); if (!isFinite(valor) || !valor) return;
-      out.push({ k: chaveMes_(a, m + 1), data: dataDaCelula_(l[1]), estab: String(l[2]).trim(), valor: valor,
+      out.push({ k: chaveMes_(a, m + 1), linha: LINHA_DADOS + i, data: dataDaCelula_(l[1]), estab: String(l[2]).trim(), valor: valor,
         parcela: String(l[5] || '-'), nome: String(vis[i][0] || '').trim(), categoria: String(vis[i][1] || '').trim(), portador: String(l[3] || '').trim() });
     });
   });
@@ -911,14 +949,14 @@ function lerRegistrosThuany_(anos) {
       if (m[2] && proximaExiste) return;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
       colMes[c] = chaveMes_(m[2] ? 2000 + (+m[2]) : a, idx + 1);
     });
-    sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l) {
+    sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l, i) {
       if (!l[0]) return;
       var valores = {}, tem = false;
       Object.keys(colMes).forEach(function (c) {
         var x = l[c] === '' ? NaN : numero_(l[c]);
         if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true; }
       });
-      if (tem) out.push({ ano: a, descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
+      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
     });
   });
   return out;
@@ -961,6 +999,55 @@ function inicio_(dados, email) {
 }
 
 
+/** XP, Nubank, Santander do Trindade ou manual, pelo portador da linha da ANO. */
+function origemXP_(x) {
+  var p = norm_(x.portador || '');
+  return p === 'NUBANK' ? 'NU' : p === 'SANTANDER TRINDADE' ? 'SANTRI' : (p === '' && x.portador !== undefined ? 'MAN' : 'XP');
+}
+
+var MACROS_PADRAO = ['Transporte', 'Hospedagem', 'Alimentação', 'Passeios', 'Compras', 'Presentes e lembranças', 'Taxas e seguros', 'Outros'];
+/** Macro da viagem sugerida pelo nome e pela categoria do gasto (você pode trocar). */
+function sugerirMacro_(nome, categoria, lista) {
+  var n = norm_(nome).replace(/[^A-Z0-9 ]/g, ' '), c = norm_(categoria), m = null;
+  if (/HOTEL|POUSADA|AIRBNB|BOOKING|HOSTEL|RESORT|CHALE/.test(n)) m = 'Hospedagem';
+  else if (/LATAM|\bGOL\b|\bAZUL\b|RODOVIARIA|PASSAGE|UBER|99APP|99 TAXI|TAXI|LOCALIZA|MOVIDA|UNIDAS|PEDAGIO|POSTO|COMBUST|ESTACION/.test(n)) m = 'Transporte';
+  else if (/\bIOF\b|SEGURO|CAMBIO|TARIFA|ANUIDADE/.test(n) || c === 'TAXAS') m = 'Taxas e seguros';
+  else if (/COMER FORA|RESTAURANTE|IFOOD|CAFÉ|CAFE|PADARIA|MERCADO|AÇOUGUE|ACOUGUE|LANCHE/.test(c)) m = 'Alimentação';
+  else if (/^CARRO|^UBER/.test(c)) m = 'Transporte';
+  else if (/LAZER|PARQUINHO|PASSEIO|INGRESSO/.test(c) || /INGRESSO|PARQUE|MUSEU|CINEMA|TEATRO/.test(n)) m = 'Passeios';
+  else if (/PRESENTE/.test(c)) m = 'Presentes e lembranças';
+  else if (/VIAGE/.test(c)) m = 'Hospedagem';
+  else if (/COMPRA|VESTU/.test(c)) m = 'Compras';
+  lista = lista && lista.length ? lista : MACROS_PADRAO;
+  return m && lista.indexOf(m) >= 0 ? m : (lista.indexOf('Outros') >= 0 ? 'Outros' : lista[lista.length - 1]);
+}
+
+/**
+ * Eventos que aparecem no mês K, com o total do mês, o total de todos os meses e a divisão por macro da viagem.
+ * porMes = { k: [{desc|nome, valor, categoria, evento, macro, fonte|origem}] }
+ */
+function resumirEventos_(porMes, K, cfg) {
+  var ev = {};
+  Object.keys(porMes).forEach(function (k) {
+    (porMes[k] || []).forEach(function (it) {
+      if (!it.evento) return;
+      var e = ev[it.evento] = ev[it.evento] || { nome: it.evento, total: 0, totalMes: 0, meses: {}, macros: {} };
+      var macro = it.macro || sugerirMacro_(it.desc || it.nome, it.categoria, cfg.macrosViagem);
+      e.total += it.valor; if (+k === K) e.totalMes += it.valor;
+      e.meses[k] = (e.meses[k] || 0) + it.valor;
+      var M = e.macros[macro] = e.macros[macro] || { macro: macro, total: 0, itens: [] };
+      M.total += it.valor;
+      M.itens.push({ nome: it.desc || it.nome, valor: it.valor, categoria: it.categoria, origem: it.fonte || it.origem || '', mes: +k, data: it.data || '' });
+    });
+  });
+  return Object.keys(ev).map(function (n) { return ev[n]; }).filter(function (e) { return e.meses[K]; }).map(function (e) {
+    return { nome: e.nome, total: r2_(e.total), totalMes: r2_(e.totalMes),
+      meses: Object.keys(e.meses).sort().map(function (k) { return { ano: deChave_(+k).ano, mes: deChave_(+k).mes, total: r2_(e.meses[k]) }; }),
+      porMacro: Object.keys(e.macros).map(function (m) { var x = e.macros[m]; x.total = r2_(x.total); x.itens.sort(function (a, b) { return b.valor - a.valor; }); return x; })
+        .sort(function (a, b) { return b.total - a.total; }) };
+  }).sort(function (a, b) { return b.total - a.total; });
+}
+
 function nomeChaveRotulo_(d) { return String(d || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
 /** "Ar Condicionado Split (9 de 12)" -> "Ar Condicionado Split"; também "(de 1)". */
@@ -982,3 +1069,417 @@ function parcelaDoRotulo_(rotulo, kf, anoAba) {
   }
   return null;
 }
+/**
+ * Leitores.gs — leitura do PDF do Santander e dos prints do extrato com o Gemini.
+ * O Gemini só EXTRAI o que está escrito; quem decide o que entra, agrupa e confere é o código (Regras.gs).
+ */
+
+var GEMINI_MODELO_PADRAO = 'gemini-3.8-flash';    // principal (troque pela propriedade GEMINI_MODELO, sem publicar versão)
+var GEMINI_RESERVA_PADRAO = 'gemini-3.6-flash';   // usado quando o principal está sobrecarregado ou indisponível (GEMINI_RESERVA)
+
+/** Chama o principal; se ele estiver sobrecarregado, sem cota ou retirado, tenta o reserva antes de desistir. */
+function gemini_(partes, esquema) {
+  var chave = prop_('GEMINI_API_KEY');
+  if (!chave) throw erro_('CONFIG', 'Falta a chave do leitor (propriedade GEMINI_API_KEY no Apps Script).');
+  var modelos = [prop_('GEMINI_MODELO', GEMINI_MODELO_PADRAO), prop_('GEMINI_RESERVA', GEMINI_RESERVA_PADRAO)]
+    .filter(function (m, i, a) { return m && a.indexOf(m) === i; });
+  var ultimo = null;
+  for (var i = 0; i < modelos.length; i++) {
+    var r = chamarGemini_(modelos[i], chave, partes, esquema);
+    if (r.ok) return r.dados;
+    ultimo = r;
+    if (!r.tentarOutro) break;    // erro do pedido (arquivo ilegível etc.): outro modelo não resolve
+  }
+  var dica = /^(LEITOR|LIMITE)$/.test(ultimo.codigo) ? ' Se continuar, use a "Coleta manual" (logo abaixo do cartão).' : '';
+  throw erro_(ultimo.codigo, ultimo.mensagem + dica);
+}
+
+// Limite de tempo: o Apps Script derruba o pedido em 6 min e o navegador só vê "Failed to fetch". Por isso nenhuma
+// tentativa nova começa depois de 2,5 min do início do pedido: a última termina por volta dos 4 min e a resposta chega clara.
+var PRAZO_NOVA_TENTATIVA_MS = 150000;
+var MSG_SOBRECARGA = 'O leitor do Google está sobrecarregado e não respondeu em 4 minutos. Toque em "Coleta manual" (logo abaixo do cartão) para ler com outra IA, ou tente de novo mais tarde.';
+function passouDoPrazo_() { return typeof INICIO_PEDIDO === 'number' && INICIO_PEDIDO > 0 && Date.now() - INICIO_PEDIDO > PRAZO_NOVA_TENTATIVA_MS; }
+
+function chamarGemini_(modelo, chave, partes, esquema) {
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + modelo + ':generateContent';
+  var corpo = { contents: [{ role: 'user', parts: partes }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json', responseSchema: esquema } };
+  var resp, cod;
+  for (var t = 0; t < 3; t++) {
+    if (passouDoPrazo_()) return { ok: false, tentarOutro: false, codigo: 'SOBRECARGA', mensagem: MSG_SOBRECARGA };
+    resp = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', headers: { 'x-goog-api-key': chave },
+      payload: JSON.stringify(corpo), muteHttpExceptions: true });
+    cod = resp.getResponseCode();
+    if ((cod === 503 || cod === 500) && t < 2 && !passouDoPrazo_()) { Utilities.sleep(6000 * (t + 1)); continue; }
+    break;
+  }
+  if (cod === 200) {
+    var j = JSON.parse(resp.getContentText()), c = j.candidates && j.candidates[0];
+    if (!c || !c.content) return { ok: false, tentarOutro: true, codigo: 'LEITOR', mensagem: 'O leitor não devolveu nada (' + ((c && c.finishReason) || 'sem motivo') + '). Tente de novo.' };
+    try { return { ok: true, dados: JSON.parse(c.content.parts.map(function (p) { return p.text || ''; }).join('')) }; }
+    catch (e) { return { ok: false, tentarOutro: true, codigo: 'LEITOR', mensagem: 'O leitor devolveu uma resposta incompleta. Tente de novo.' }; }
+  }
+  var msg = { 503: 'O leitor do Google está sobrecarregado agora. Tente de novo em alguns minutos.',
+    500: 'O leitor do Google teve um erro interno. Tente de novo em alguns minutos.',
+    429: 'O leitor atingiu o limite gratuito por agora. Tente de novo mais tarde (a cota diária zera de madrugada).',
+    404: 'O modelo do leitor (' + modelo + ') não está disponível. Troque a propriedade GEMINI_MODELO no Apps Script.',
+    403: 'A chave do leitor foi recusada. Confira a propriedade GEMINI_API_KEY no Apps Script.',
+    400: 'O leitor não aceitou o arquivo. Confira se é o PDF ou os prints certos.' }[cod];
+  return { ok: false, tentarOutro: cod === 503 || cod === 500 || cod === 429 || cod === 404, codigo: cod === 429 ? 'LIMITE' : 'LEITOR',
+    mensagem: (msg || 'Não consegui ler o documento (erro ' + cod + ').') + (msg ? '' : ' ' + resp.getContentText().slice(0, 200)) };
+}
+
+// ---------------------------------------------------------------- Santander (PDF)
+
+var ESQUEMA_SANTANDER = {
+  type: 'OBJECT',
+  properties: {
+    vencimento: { type: 'STRING', description: 'Data de vencimento da fatura, dd/mm/aaaa' },
+    totalAPagar: { type: 'NUMBER' },
+    totalDespesasBrasil: { type: 'NUMBER', description: 'Linha "(+) Total Despesas/Débitos no Brasil" do Resumo da Fatura' },
+    lancamentos: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      cartaoFinal: { type: 'STRING', description: '4 últimos dígitos do cartão do bloco' },
+      secao: { type: 'STRING', enum: ['PAGAMENTOS_E_CREDITOS', 'PARCELAMENTOS', 'DESPESAS'] },
+      data: { type: 'STRING', description: 'dd/mm como está na fatura' },
+      descricao: { type: 'STRING', description: 'exatamente como escrito' },
+      parcela: { type: 'STRING', description: 'ex.: 06/12; vazio se não houver' },
+      valor: { type: 'NUMBER', description: 'em reais, positivo para compras, negativo para créditos/pagamentos' }
+    }, required: ['secao', 'data', 'descricao', 'valor'] } }
+  },
+  required: ['vencimento', 'lancamentos']
+};
+
+var INSTRUCAO_SANTANDER =
+  'Você vai extrair dados de uma fatura de cartão de crédito Santander (Brasil). ' +
+  'Liste TODOS os lançamentos do "Detalhamento da Fatura", de todos os cartões e de todas as páginas, na ordem em que aparecem, ' +
+  'sem pular nenhum e sem inventar. Para cada um informe o final do cartão do bloco, a seção (Pagamento e Demais Créditos, ' +
+  'Parcelamentos ou Despesas), a data dd/mm, a descrição exatamente como escrita, a parcela (ex.: 03/10) quando houver e o valor em reais ' +
+  '(use ponto como separador decimal no número). Ignore as linhas "VALOR TOTAL". Informe também o vencimento, o total a pagar ' +
+  'e a linha "(+) Total Despesas/Débitos no Brasil" do Resumo da Fatura.';
+
+/** dados = { base64, nome } -> leitura bruta + itens classificados + conferência */
+function lerSantanderPDF_(dados) {
+  if (!dados.base64) throw erro_('ARQUIVO', 'Envie o PDF da fatura.');
+  var bruto = gemini_([{ text: INSTRUCAO_SANTANDER }, { inline_data: { mime_type: 'application/pdf', data: dados.base64 } }], ESQUEMA_SANTANDER);
+  return montarSantander_(bruto);
+}
+
+/** Monta a leitura do Santander a partir do que foi extraído (pela API ou colado na Coleta manual). */
+function montarSantander_(bruto) {
+  var dv = lerData_(bruto.vencimento);
+  if (!dv) throw erro_('LEITOR', 'Não achei o vencimento na fatura.');
+  var venc = { ano: dv.ano, mes: dv.mes };
+  var itens = [], ignorados = [], somaDespesas = 0;
+  (bruto.lancamentos || []).forEach(function (l) {
+    var valor = Math.round(Number(l.valor) * 100) / 100;
+    var data = dataComAno_(l.data, venc);
+    var base = { cartao: l.cartaoFinal || '', data: data ? dataTexto_(data) : l.data, descricao: String(l.descricao).trim(),
+      parcela: l.parcela ? l.parcela : '-', valor: valor };
+    if (l.secao !== 'PAGAMENTOS_E_CREDITOS') somaDespesas += valor;
+    if (l.secao === 'PAGAMENTOS_E_CREDITOS' || valor < 0) ignorados.push(Object.assign(base, { motivo: 'pagamento/crédito' }));
+    // anuidade, IOF, juros, multa e encargos: pessoais da Thuany (informativos, fora do rateio), como os do Trindade na XP
+    else if (/ANUIDADE|\bIOF\b|JUROS|ENCARGO|MULTA|TARIFA/i.test(l.descricao)) itens.push(Object.assign(base, { origem: 'SAN', encargo: true }));
+    else itens.push(Object.assign(base, { origem: 'SAN' }));
+  });
+  somaDespesas = Math.round(somaDespesas * 100) / 100;
+  var conferencia = {
+    somaLida: somaDespesas, totalDaFatura: bruto.totalDespesasBrasil == null ? null : Number(bruto.totalDespesasBrasil),
+    ok: bruto.totalDespesasBrasil != null && Math.abs(somaDespesas - Number(bruto.totalDespesasBrasil)) < 0.02
+  };
+  var tabela = (bruto.lancamentos || []).map(function (l) {   // como está na fatura, na ordem, para conferir linha a linha
+    return { cartao: l.cartaoFinal || '', secao: l.secao, data: l.data, descricao: String(l.descricao).trim(), parcela: l.parcela || '', valor: Math.round(Number(l.valor) * 100) / 100 };
+  });
+  return { vencimento: venc, totalAPagar: bruto.totalAPagar, itens: itens, ignorados: ignorados, conferencia: conferencia, tabela: tabela };
+}
+
+// ---------------------------------------------------------------- extrato (prints)
+
+var ESQUEMA_EXTRATO = {
+  type: 'OBJECT',
+  properties: {
+    movimentos: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+      imagem: { type: 'INTEGER', description: 'número da imagem (1, 2, ...) onde o movimento aparece' },
+      data: { type: 'STRING', description: 'data do grupo em que o movimento está, dd/mm; para "Hoje" escreva HOJE' },
+      tipo: { type: 'STRING', description: 'título do movimento, ex.: Pix enviado, Debito visa electron brasil, Transferencia para conta poupanca, Iof ...' },
+      descricao: { type: 'STRING', description: 'linha de baixo: favorecido, estabelecimento ou observação, exatamente como escrito' },
+      valor: { type: 'NUMBER', description: 'valor absoluto em reais' },
+      entrada: { type: 'BOOLEAN', description: 'true se o valor é positivo (entrada de dinheiro)' }
+    }, required: ['imagem', 'data', 'tipo', 'valor', 'entrada'] } }
+  },
+  required: ['movimentos']
+};
+
+var INSTRUCAO_EXTRATO =
+  'As imagens são prints do extrato da conta corrente de um banco brasileiro. Liste TODOS os movimentos de todas as imagens, ' +
+  'na ordem, sem pular e sem inventar. Os movimentos aparecem agrupados sob cabeçalhos de data como "Terça, 10 de novembro" ' +
+  'ou "Hoje": use a data do cabeçalho (dd/mm, ou HOJE). Para cada movimento informe o número da imagem, a data, o título (tipo), ' +
+  'a linha de baixo (descrição), o valor absoluto e se é entrada (valor sem sinal de menos) ou saída (valor com "-"). ' +
+  'Ignore o saldo que aparece no topo da tela.';
+
+/**
+ * dados = { imagens:[{base64, mime}], ano, mes, anteriores? }  (ano/mes = mês dos débitos, ex.: novembro para a fatura de dezembro)
+ * anteriores = movimentos já lidos (botão "Adicionar mais fotos"): só as imagens novas vão para a IA; a numeração continua
+ * e a emenda entre o último print antigo e o primeiro novo também é conferida.
+ */
+function lerExtrato_(dados) {
+  var imgs = dados.imagens || [];
+  if (!imgs.length) throw erro_('ARQUIVO', 'Envie pelo menos um print do extrato.');
+  var anteriores = dados.anteriores || [];
+  var desloc = anteriores.reduce(function (m, x) { return Math.max(m, Number(x.imagem) || 0); }, 0);
+  var partes = [{ text: INSTRUCAO_EXTRATO }];
+  imgs.forEach(function (im, i) {
+    partes.push({ text: 'Imagem ' + (i + 1) + ':' });
+    partes.push({ inline_data: { mime_type: im.mime || 'image/jpeg', data: im.base64 } });
+  });
+  var bruto = gemini_(partes, ESQUEMA_EXTRATO);
+  return juntarExtrato_(bruto.movimentos, anteriores, desloc, imgs.length, dados);
+}
+
+/** Junta movimentos novos (da API ou da Coleta manual) aos anteriores e monta a leitura. */
+function juntarExtrato_(movimentos, anteriores, desloc, qtdImagens, dados) {
+  var bruto = { movimentos: movimentos };
+  var novos = (bruto.movimentos || []).map(function (m) {
+    return { imagem: (Number(m.imagem) || 1) + desloc, data: m.data, tipo: m.tipo, descricao: m.descricao || '', valor: Math.round(Number(m.valor) * 100) / 100, entrada: !!m.entrada };
+  });
+  var todos = anteriores.map(function (m) { var c = Object.assign({}, m); delete c.emenda; return c; }).concat(novos);
+  var r = montarExtrato_(todos, { ano: Number(dados.ano), mes: Number(dados.mes) });
+  r.imagens = desloc + qtdImagens;
+  return r;
+}
+
+/** Monta a leitura do extrato a partir dos movimentos (puro: dá para refazer sem chamar a IA). */
+function montarExtrato_(movimentos, mesRef) {
+  var hoje = new Date();
+  marcarEmendas_(movimentos);
+  var movs = [], repetidos = 0;
+  movimentos.forEach(function (m) {
+    if (m.emenda) { repetidos++; return; }
+    var data = String(m.data).toUpperCase() === 'HOJE'
+      ? { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, dia: hoje.getDate() }
+      : dataComAno_(m.data, { ano: mesRef.mes === 12 ? mesRef.ano + 1 : mesRef.ano, mes: (mesRef.mes % 12) + 1 });
+    var debito = /DEBITO|DÉBITO/i.test(m.tipo);
+    var desc = String(m.descricao || '').trim();
+    if (debito) desc = desc.replace(/^\d{1,2}\/\d{1,2}\s+/, '');          // "15/11 somos sonho ltda" -> "somos sonho ltda"
+    var rotulo = /PIX/i.test(m.tipo) ? 'Pix · ' + desc : (debito ? desc + ' (débito)' : (desc || m.tipo));
+    movs.push({ data: data, tipo: m.tipo, descricao: rotulo, original: (m.tipo + ' · ' + desc), valor: m.valor, entrada: !!m.entrada });
+  });
+  var cls = classificarExtrato_(movs, mesRef, {});
+  return {
+    mes: mesRef, repetidosEntrePrints: repetidos, movimentos: movimentos,
+    mesDetectado: mesMaisFrequente_(movs.filter(function (m) { return !m.entrada; }).map(function (m) { return m.data; })),
+    tabela: movimentos.map(function (m) { return { imagem: m.imagem, data: m.data, tipo: m.tipo, descricao: m.descricao || '', valor: m.valor, entrada: !!m.entrada, emenda: m.emenda || null }; }),
+    itens: cls.itens.map(function (m) { return { origem: 'DEB', data: dataTexto_(m.data), descricao: m.descricao, original: m.original, valor: m.valor, parcela: '-' }; }),
+    ignorados: cls.ignorados
+  };
+}
+/**
+ * Manual.gs — Coleta manual: quando o leitor automático (Gemini pela API) está travado, a pessoa usa outra IA
+ * (Gemini app, ChatGPT…), cola aqui a resposta e o app passa pelas MESMAS conferências da leitura automática.
+ *
+ * O que dá para consertar sem incomodar ninguém é consertado aqui (texto em volta, "R$ 1.234,56", datas com ano,
+ * sinal trocado, nomes de seção). O que não dá vira um "problema" com a contra-resposta pronta para mandar à IA.
+ *
+ * dados.manual = [texto1, texto2, …]  (o 2º em diante só quando a resposta veio cortada e a IA mandou a continuação)
+ * dados.aceitar = true                 (a pessoa viu o aviso e quer seguir assim mesmo; só vale para avisos que permitem)
+ */
+
+/** -> { leitura } ou { problema: { tipo, titulo, explicacao, correcao, podeSeguir, parcial, itensGuardados } } */
+function coletaManual_(fonte, dados, ano, mes) {
+  if (fonte !== 'SAN' && fonte !== 'DEB') throw erro_('DADOS', 'A coleta manual é só para a fatura do Santander e os prints do extrato.');
+  var textos = [].concat(dados.manual || []).map(function (t) { return String(t || ''); }).filter(function (t) { return t.trim(); });
+  if (!textos.length) throw erro_('DADOS', 'Cole a resposta da IA na caixa.');
+  var chave = fonte === 'SAN' ? 'lancamentos' : 'movimentos';
+  var cab = {}, lista = [], cortada = null;
+  for (var k = 0; k < textos.length; k++) {
+    var r = extrairJSONManual_(textos[k], chave);
+    if (!r) {
+      return { problema: k === 0 ? problemaManual_('NAO_JSON', 'A resposta não veio no formato pedido',
+        'Não encontrei o bloco de dados (JSON) no que foi colado. Confira se copiou a resposta inteira, ou mande esta correção para a IA:',
+        'Sua resposta não veio no formato pedido. Responda de novo SOMENTE com o bloco de código JSON, no formato que pedi, sem nenhum texto antes ou depois.')
+        : problemaManual_('NAO_JSON', 'A continuação não veio no formato pedido',
+          'A primeira parte está guardada, mas a continuação não tem o bloco de dados. Mande esta correção para a IA:',
+          'A continuação não veio no formato pedido. Mande SOMENTE um bloco de código JSON {"' + chave + '":[…]} com os itens que faltaram, sem texto antes ou depois.', { parcial: true, itensGuardados: lista.length }) };
+    }
+    Object.keys(r.cabecalho).forEach(function (c) { if (cab[c] == null || cab[c] === '') cab[c] = r.cabecalho[c]; });
+    var novos = r.itens;
+    if (lista.length && novos.length && mesmoItemManual_(lista[lista.length - 1], novos[0])) novos = novos.slice(1);   // a IA repetiu o último
+    lista = lista.concat(novos);
+    cortada = r.cortada ? (lista[lista.length - 1] || null) : null;
+    if (r.cortada && !lista.length) cortada = {};
+  }
+  if (cortada) {
+    var ult = cortada.descricao ? '"' + cortada.descricao + '"' + (cortada.valor != null ? ' (R$ ' + cortada.valor + ')' : '') : 'o início';
+    return { problema: problemaManual_('CORTADA', 'A resposta veio cortada',
+      'A IA parou no meio (resposta longa demais). Guardei ' + (lista.length === 1 ? 'o 1 item que veio inteiro' : 'os ' + lista.length + ' itens que vieram inteiros') + '. Mande esta correção para a IA e cole aqui só a continuação:',
+      'Sua resposta foi cortada depois do item ' + ult + '. Envie um novo bloco de código JSON {"' + chave + '":[…]}, no mesmo formato, só com os itens que vêm DEPOIS dele, sem repetir os anteriores e sem texto fora do bloco.',
+      { parcial: true, itensGuardados: lista.length }) };
+  }
+  return fonte === 'SAN' ? manualSantander_(cab, lista, dados) : manualExtrato_(lista, dados, ano, mes);
+}
+
+function problemaManual_(tipo, titulo, explicacao, correcao, extra) {
+  return Object.assign({ tipo: tipo, titulo: titulo, explicacao: explicacao, correcao: correcao, podeSeguir: false, parcial: false }, extra || {});
+}
+
+function manualSantander_(cab, lista, dados) {
+  var itens = lista.map(function (l) {
+    var secao = secaoManual_(l.secao), valor = numeroManual_(l.valor);
+    if (secao === 'PAGAMENTOS_E_CREDITOS' && valor > 0) valor = -valor;
+    return { cartaoFinal: String(l.cartaoFinal == null ? (l.cartao || '') : l.cartaoFinal).replace(/\D/g, '').slice(-4), secao: secao,
+      data: dataManual_(l.data), descricao: String(l.descricao || '').trim(), parcela: parcelaManual_(l.parcela), valor: valor };
+  });
+  if (!itens.length) return { problema: problemaManual_('VAZIA', 'Nenhum lançamento', 'A resposta não trouxe nenhum lançamento. Mande esta correção para a IA:',
+    'A lista "lancamentos" veio vazia. Liste TODOS os lançamentos do Detalhamento da Fatura, de todos os cartões e páginas, e mande o JSON completo de novo.') };
+  var falhas = faltandoManual_(itens, { data: 'data', descricao: 'descrição', valor: 'valor', secao: 'seção' });
+  if (falhas) return { problema: problemaManual_('INCOMPLETO', 'Itens incompletos', falhas.explicacao + ' Mande esta correção para a IA:',
+    falhas.lista + ' Corrija esses itens (seção é PAGAMENTOS_E_CREDITOS, PARCELAMENTOS ou DESPESAS; data dd/mm; valor com ponto decimal) e mande o JSON completo de novo.') };
+  var venc = dataManual_(cab.vencimento, true);
+  if (!venc) return { problema: problemaManual_('FALTA_VENC', 'Faltou o vencimento', 'Sem o vencimento não sei de que mês é a fatura. Mande esta correção para a IA:',
+    'Faltou o campo "vencimento" (dd/mm/aaaa). Pegue a data de vencimento no topo ou no Resumo da Fatura e mande o JSON completo de novo.') };
+  var total = numeroManual_(cab.totalDespesasBrasil);
+  if (total == null && !dados.aceitar) return { problema: problemaManual_('FALTA_TOTAL', 'Faltou o total da fatura',
+    'Sem o total não consigo conferir se veio tudo. Mande esta correção para a IA (ou siga sem conferir):',
+    'Faltou o campo "totalDespesasBrasil": é a linha "(+) Total Despesas/Débitos no Brasil" do Resumo da Fatura. Mande o JSON completo de novo com ele.', { podeSeguir: true }) };
+  var leitura = montarSantander_({ vencimento: venc, totalAPagar: numeroManual_(cab.totalAPagar), totalDespesasBrasil: total, lancamentos: itens });
+  var c = leitura.conferencia;
+  if (total != null && !c.ok && !dados.aceitar) {
+    var dif = Math.round((c.totalDaFatura - c.somaLida) * 100) / 100;
+    return { problema: problemaManual_('SOMA', 'A soma não bate com a fatura',
+      'Os lançamentos somam ' + reais_(c.somaLida) + ', mas o total da fatura é ' + reais_(c.totalDaFatura) + ' (' + (dif > 0 ? 'faltam ' : 'sobram ') + reais_(Math.abs(dif)) + '). Mande esta correção para a IA (ou siga assim e confira na revisão):',
+      'A soma dos lançamentos de PARCELAMENTOS e DESPESAS deu R$ ' + c.somaLida.toFixed(2) + ', mas a linha "(+) Total Despesas/Débitos no Brasil" da fatura é R$ ' + c.totalDaFatura.toFixed(2) +
+      ' (' + (dif > 0 ? 'faltam' : 'sobram') + ' R$ ' + Math.abs(dif).toFixed(2) + '). Confira página por página e cartão por cartão, inclusive os cartões adicionais: veja se algum lançamento ficou de fora, se algum foi repetido ou se algum valor foi lido errado. Mande o JSON completo de novo.',
+      { podeSeguir: true }) };
+  }
+  return { leitura: leitura };
+}
+
+function manualExtrato_(lista, dados, ano, mes) {
+  var deb = somarMeses_(ano, mes, -1);
+  var movs = lista.map(function (m) {
+    var valor = numeroManual_(m.valor), entrada = m.entrada;
+    if (typeof entrada === 'string') entrada = /^(true|sim|s|entrada|1)$/i.test(entrada.trim());
+    if (entrada == null && valor != null) entrada = valor < 0 ? false : null;
+    return { imagem: Number(m.imagem) || null, data: dataManual_(m.data), tipo: String(m.tipo || '').trim(), descricao: String(m.descricao || '').trim(),
+      valor: valor == null ? null : Math.abs(valor), entrada: entrada };
+  });
+  if (!movs.length) return { problema: problemaManual_('VAZIA', 'Nenhum movimento', 'A resposta não trouxe nenhum movimento. Mande esta correção para a IA:',
+    'A lista "movimentos" veio vazia. Liste TODOS os movimentos de todas as imagens e mande o JSON completo de novo.') };
+  var falhas = faltandoManual_(movs, { imagem: 'número da imagem', data: 'data', tipo: 'título', valor: 'valor', entrada: 'entrada (true/false)' });
+  if (falhas) return { problema: problemaManual_('INCOMPLETO', 'Movimentos incompletos', falhas.explicacao + ' Mande esta correção para a IA:',
+    falhas.lista + ' Corrija esses movimentos (imagem = número do print, data dd/mm do cabeçalho do grupo, entrada true só quando o valor não tem "-") e mande o JSON completo de novo.') };
+  if (!dados.aceitar) {
+    var fora = movs.filter(function (m) {
+      if (m.entrada || m.data === 'HOJE') return false;
+      var x = m.data.split('/'); return Number(x[1]) !== deb.mes;
+    });
+    if (fora.length) {
+      var nomeMes = MESES[deb.mes - 1].toLowerCase();
+      return { problema: problemaManual_('MES', 'Datas fora de ' + nomeMes,
+        fora.length + (fora.length > 1 ? ' saídas estão' : ' saída está') + ' com data fora de ' + nomeMes + ' (os débitos deste envio). Pode ser erro da IA ou print de outro mês. Mande esta correção para a IA (ou siga assim):',
+        'Os movimentos ' + fora.slice(0, 6).map(function (m) { return '"' + (m.descricao || m.tipo) + '" (' + m.data + ')'; }).join(', ') + (fora.length > 6 ? ' e outros' : '') +
+        ' estão com data fora de ' + nomeMes + '. Confira a data do cabeçalho do grupo de cada um ("Terça, 10 de ' + nomeMes + '" vira 10/' + ('0' + deb.mes).slice(-2) + ') e mande o JSON completo de novo.',
+        { podeSeguir: true }) };
+    }
+  }
+  var qtd = movs.reduce(function (mx, m) { return Math.max(mx, m.imagem || 1); }, 1);
+  return { leitura: juntarExtrato_(movs, [], 0, qtd, { ano: deb.ano, mes: deb.mes }) };
+}
+
+// ---------------------------------------------------------------- leitura tolerante do que foi colado
+
+/** -> { cabecalho, itens, cortada } ou null. Aceita ```json …```, texto em volta, vírgula sobrando e resposta cortada. */
+function extrairJSONManual_(texto, chave) {
+  var t = String(texto).replace(/```(?:json|JSON)?/g, '').replace(/[“”]/g, '"').trim();
+  var ini = t.indexOf('{'), iniLista = t.indexOf('[');
+  if (ini < 0 && iniLista < 0) return null;
+  var fim = t.lastIndexOf('}');
+  var tentar = function (s) { try { return JSON.parse(s); } catch (e) { try { return JSON.parse(s.replace(/,\s*([\]}])/g, '$1')); } catch (e2) { return null; } } };
+  var obj = null;
+  if (iniLista >= 0 && (ini < 0 || iniLista < ini)) {            // veio só a lista [ {...}, {...} ]
+    var lst = tentar(t.slice(iniLista, t.lastIndexOf(']') + 1));
+    if (Array.isArray(lst)) { obj = {}; obj[chave] = lst; }
+  } else if (fim > ini) obj = tentar(t.slice(ini, fim + 1));
+  if (obj && typeof obj === 'object') {
+    var arr = Array.isArray(obj[chave]) ? obj[chave] : (Array.isArray(obj.itens) ? obj.itens : null);
+    if (!arr) { var k2 = Object.keys(obj).filter(function (k) { return Array.isArray(obj[k]); })[0]; arr = k2 ? obj[k2] : null; }
+    if (arr) { var cab = {}; Object.keys(obj).forEach(function (k) { if (!Array.isArray(obj[k])) cab[k] = obj[k]; }); return { cabecalho: cab, itens: arr, cortada: false }; }
+  }
+  // resposta cortada: aproveita os objetos inteiros da lista e os campos soltos do cabeçalho
+  var p = t.indexOf('"' + chave + '"'), abre = p >= 0 ? t.indexOf('[', p) : (iniLista >= 0 ? iniLista : -1);
+  if (abre < 0) return null;
+  var itens = [], prof = 0, comeco = -1, emTexto = false, escape = false, fechou = false;
+  for (var i = abre + 1; i < t.length; i++) {
+    var ch = t[i];
+    if (emTexto) { if (escape) escape = false; else if (ch === '\\') escape = true; else if (ch === '"') emTexto = false; continue; }
+    if (ch === '"') { emTexto = true; continue; }
+    if (ch === '{') { if (prof === 0) comeco = i; prof++; }
+    else if (ch === '}') { prof--; if (prof === 0 && comeco >= 0) { var o = tentar(t.slice(comeco, i + 1)); if (o) itens.push(o); comeco = -1; } }
+    else if (ch === ']' && prof === 0) { fechou = true; break; }
+  }
+  if (fechou && !itens.length) return null;
+  var cabecalho = {};
+  var re = /"(vencimento|totalAPagar|totalDespesasBrasil)"\s*:\s*("([^"]*)"|-?\d+(?:[.,]\d+)*)/g, m;
+  while ((m = re.exec(t))) cabecalho[m[1]] = m[3] != null ? m[3] : m[2];
+  return { cabecalho: cabecalho, itens: itens, cortada: !fechou };
+}
+
+function numeroManual_(v) {
+  if (v == null || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? Math.round(v * 100) / 100 : null;
+  var s = String(v).replace(/R\$|\s/gi, ''), neg = /^-|-$|^\(.*\)$/.test(s);
+  s = s.replace(/[-()+]/g, '');
+  if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  var n = Number(s);
+  return isFinite(n) && s !== '' ? Math.round((neg ? -n : n) * 100) / 100 : null;
+}
+
+var MESES_NOME_ = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+/** "10/11", "10/11/2026", "2026-11-10", "10 de novembro", "Hoje" -> "10/11" (ou "10/11/2026" com comAno) / "HOJE" */
+function dataManual_(v, comAno) {
+  if (v == null) return null;
+  var s = String(v).trim(), m, d = null;
+  if (/^hoje$/i.test(s)) return comAno ? null : 'HOJE';
+  if ((m = s.match(/^(\d{1,2})[\/.-](\d{1,2})(?:[\/.-](\d{2,4}))?$/))) d = { dia: +m[1], mes: +m[2], ano: m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : null };
+  else if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) d = { dia: +m[3], mes: +m[2], ano: +m[1] };
+  else if ((m = norm_(s).match(/(\d{1,2})\s*(?:DE\s+)?([A-Z]{3})[A-Z]*(?:\s*(?:DE\s+)?(\d{4}))?/))) {
+    var i = MESES_NOME_.indexOf(m[2].toLowerCase()); if (i >= 0) d = { dia: +m[1], mes: i + 1, ano: m[3] ? +m[3] : null };
+  }
+  if (!d || d.mes < 1 || d.mes > 12 || d.dia < 1 || d.dia > 31) return null;
+  var p = function (n) { return ('0' + n).slice(-2); };
+  if (comAno) return d.ano ? p(d.dia) + '/' + p(d.mes) + '/' + d.ano : null;
+  return p(d.dia) + '/' + p(d.mes);
+}
+
+function secaoManual_(v) {
+  var s = norm_(String(v || ''));
+  if (/PAGAMENTO|CREDITO/.test(s)) return 'PAGAMENTOS_E_CREDITOS';
+  if (/PARCEL/.test(s)) return 'PARCELAMENTOS';
+  if (/DESPESA|COMPRA/.test(s)) return 'DESPESAS';
+  return null;
+}
+
+function parcelaManual_(v) {
+  var m = String(v == null ? '' : v).match(/(\d{1,2})\s*(?:\/|de)\s*(\d{1,2})/i);
+  return m ? ('0' + m[1]).slice(-2) + '/' + ('0' + m[2]).slice(-2) : '';
+}
+
+function mesmoItemManual_(a, b) {
+  return String(a.descricao || '').trim() === String(b.descricao || '').trim() && numeroManual_(a.valor) === numeroManual_(b.valor) && String(a.data) === String(b.data);
+}
+
+function faltandoManual_(itens, campos) {
+  var ruins = [];
+  itens.forEach(function (it, i) {
+    var falta = Object.keys(campos).filter(function (c) { return it[c] == null || it[c] === ''; });
+    if (falta.length) ruins.push({ n: i + 1, it: it, falta: falta });
+  });
+  if (!ruins.length) return null;
+  var desc = function (r) { return 'item ' + r.n + (r.it.descricao ? ' ("' + r.it.descricao + '")' : '') + ' sem ' + r.falta.map(function (c) { return campos[c]; }).join(', '); };
+  return { explicacao: ruins.length + (ruins.length > 1 ? ' itens vieram' : ' item veio') + ' sem algum campo (ex.: ' + desc(ruins[0]) + ').',
+    lista: 'Na sua resposta, ' + ruins.slice(0, 8).map(desc).join('; ') + (ruins.length > 8 ? '; e mais ' + (ruins.length - 8) : '') + '.' };
+}
+
+function reais_(n) { return 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+
+if (typeof module !== 'undefined') module.exports = { coletaManual_: coletaManual_, extrairJSONManual_: extrairJSONManual_, numeroManual_: numeroManual_, dataManual_: dataManual_ };
