@@ -265,7 +265,11 @@ function classificarExtrato_(movs, mesRef, cfg) {
     else if (/\bIOF\b/.test(d + ' ' + t)) motivo = 'IOF';
     else if (casal.some(function (n) { return d.indexOf(norm_(n).slice(0, 18)) >= 0; })) motivo = 'transferência entre o casal';
     else if (!m.data || m.data.ano !== mesRef.ano || m.data.mes !== mesRef.mes) motivo = 'fora do mês de referência';
-    if (motivo) ignorados.push({ data: m.data ? dataTexto_(m.data) : '', descricao: m.descricao, valor: m.valor, motivo: motivo });
+    if (motivo) {
+      m.motivoIgnorado = motivo;
+      ignorados.push({ data: m.data ? dataTexto_(m.data) : '', descricao: m.descricao, original: m.original || '', valor: m.valor, motivo: motivo,
+        depois: !!(motivo === 'fora do mês de referência' && m.data && (m.data.ano * 12 + m.data.mes > mesRef.ano * 12 + mesRef.mes)) });
+    }
     else itens.push(m);
   });
   return { itens: itens, ignorados: ignorados };
@@ -456,14 +460,18 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
   function add(k, it) { (porMes[k] = porMes[k] || []).push(it); }
   reg.xp.forEach(function (x) {
     var c = fam[norm_(x.categoria)], e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
-    if (c) add(x.k, { fonte: origemXP_(x), desc: x.nome || x.estab, valor: x.valor, categoria: c, evento: e.evento || '', macro: e.macro || '', data: x.data });
+    if (c) add(x.k, { fonte: origemXP_(x), desc: x.nome || x.estab, valor: x.valor, categoria: c, evento: e.evento || '', macro: e.macro || '', data: x.data, parc: lerParcela_(x.parcela) });
   });
   reg.thuany.forEach(function (t) {
     if (t.pessoa !== 'Trindade') return;
     var c = fam[norm_(t.categoria)] || (t.categoria ? null : 'COMPRAS');   // família sem categoria: conta em Compras (raro)
     if (!c) return;
     var e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
-    Object.keys(t.valores).forEach(function (k) { add(+k, { fonte: 'SAN', desc: t.descricao, valor: t.valores[k], categoria: c, evento: e.evento || '', macro: e.macro || '' }); });
+    var totP = totalDoRotulo_(t.descricao);
+    Object.keys(t.valores).forEach(function (k) {
+      var at = totP ? parcelaDoRotulo_(t.descricao, +k, t.ano) : null;
+      add(+k, { fonte: 'SAN', desc: t.descricao, valor: t.valores[k], categoria: c, evento: e.evento || '', macro: e.macro || '', parc: at ? { atual: at, total: totP } : null });
+    });
   });
 
   function totaisDoMes(k, semEventos) {
@@ -706,6 +714,15 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; }))
   };
   var pessoalTri = etapa === 'essencial' ? null : calcularPessoalTrindade_(reg, cfg, K, mesesAnt);
+  var pessoalThu = etapa === 'essencial' ? null : calcularPessoalThuany_(reg, cfg, K, mesesAnt);
+  var analise = null;
+  if (etapa !== 'essencial') {   // gráficos: categoria 8+1+1, comprometido × novo, terminam, ranking
+    var gs = function (cat) { return grupoDe_(cat, cfg.grupos); };
+    var proxF = compromissos && compromissos[0] ? compromissos[0].parcelas.map(function (p) { var g = gs(p.categoria); return { nome: p.nome, valor: p.valor, cat: g.grupo, sub: g.sub }; }) : [];
+    var an = analisarItens_(function (k) { return (porMes[k] || []).map(function (it) { var g = gs(it.categoria); return { nome: it.desc, valor: it.valor, cat: g.grupo, sub: g.sub, parc: it.parc }; }); }, K, proxF);
+    aplicarSeries_(grupos, an.series, true);
+    analise = { mensal: an.mensal, terminam: an.terminam, liberaNoProximo: an.liberaNoProximo, ranking: an.ranking };
+  }
 
   if (etapa === 'essencial') {   // primeira resposta: sem compromissos, pessoais e subcategorias (vêm na segunda)
     grupos = grupos.map(function (g) { return { nome: g.nome, valor: g.valor, media: g.media, variacao: g.variacao, porItem: g.porItem, subs: null }; });
@@ -721,6 +738,7 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, soTrindade: soTri, inicial: inicial,
       investimento: investimento, final: r2_(inicial - investimento) },
     guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri,
+    pessoalThuany: pessoalThu, analise: analise,
     eventos: eventosFamilia, semEventos: etapa === 'essencial' ? null : semEventos
   };
 }
@@ -777,9 +795,14 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   }
   var total = r2_(atual.reduce(function (s, it) { return s + it.valor; }, 0));
   var media = comDados ? r2_(hist.reduce(function (s, h) { return s + h.reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / comDados) : null;
+  var kp1 = somarMesChave_(K, 1), f1 = futuras.filter(function (f) { return chaveMes_(f.ano, f.mes) === kp1; })[0];
+  var an = analisarItens_(function (k) { return (porMesP[k] || itensDe(k)).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria, parc: lerParcela_(it.parcela) }; }); }, K,
+    f1 ? f1.itens.map(function (x) { return { nome: x.nome, valor: x.valor, cat: x.categoria || 'Sem categoria' }; }) : []);
+  aplicarSeries_(categorias, an.series, false);
   return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias,
     eventos: eventosLista,
-    totalEventos: r2_(Object.keys(eventos).reduce(function (s, k) { return s + eventos[k].total; }, 0)), futuras: futuras };
+    totalEventos: r2_(Object.keys(eventos).reduce(function (s, k) { return s + eventos[k].total; }, 0)), futuras: futuras,
+    analise: { mensal: an.mensal, terminam: an.terminam, liberaNoProximo: an.liberaNoProximo, ranking: an.ranking } };
 }
 
 // ---------------------------------------------------------------- leitura
@@ -862,7 +885,7 @@ function situacaoDoMes_(ano, mes, cfg) {
   var chave = chaveSituacao_(ano, mes), c = null;
   try { c = CacheService.getScriptCache().get(chave); } catch (e) { }
   if (c) { try { return JSON.parse(c); } catch (e) { } }
-  var l = lancadosNoApp_(ano, mes), s = { xp: l.XP, san: l.SAN, deb: l.DEB, nu: l.NU, progresso: null, lidos: {} };
+  var l = lancadosNoApp_(ano, mes), s = { xp: l.XP, san: l.SAN, deb: l.DEB, nu: l.NU, fix: l.FIX, luz: l.LUZ, progresso: null, lidos: {} };
   var rasc = lerRascunho_(ano, mes);
   if (rasc) {
     s.progresso = rasc.progresso || null;
@@ -967,6 +990,7 @@ function lerRegistrosThuany_(anos) {
  * dados = { ano?, mes? } — sem mês, usa o último mês que tem fatura XP na ANO.
  */
 function inicio_(dados, email) {
+  var fixosAuto = fixosAutomaticos_(email);   // 1º acesso do mês: lança as contas fixas (menos a luz)
   var cfg = lerConfig_();
   var hoje = new Date(), anoHoje = hoje.getFullYear();
   var t0 = Date.now();
@@ -988,6 +1012,7 @@ function inicio_(dados, email) {
   painel.repasseFeito = (cfg.repasses || {})[deChave_(ref).ano + '-' + (deChave_(ref).mes < 10 ? '0' : '') + deChave_(ref).mes] || null;
   painel.tempos = Object.assign({}, lido.tempos, { login: TEMPO_LOGIN, calcular: Date.now() - t1, total: Date.now() - t0 });
   return {
+    fixosAuto: fixosAuto,
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
     config: cfg,
     categorias: categoriasOficiaisCache_(),
@@ -1251,9 +1276,10 @@ function juntarExtrato_(movimentos, anteriores, desloc, qtdImagens, dados) {
 function montarExtrato_(movimentos, mesRef) {
   var hoje = new Date();
   marcarEmendas_(movimentos);
-  var movs = [], repetidos = 0;
-  movimentos.forEach(function (m) {
+  var movs = [], repetidos = 0, movDe = {};
+  movimentos.forEach(function (m, idx) {
     if (m.emenda) { repetidos++; return; }
+    movDe[idx] = movs.length;
     var data = String(m.data).toUpperCase() === 'HOJE'
       ? { ano: hoje.getFullYear(), mes: hoje.getMonth() + 1, dia: hoje.getDate() }
       : dataComAno_(m.data, { ano: mesRef.mes === 12 ? mesRef.ano + 1 : mesRef.ano, mes: (mesRef.mes % 12) + 1 });
@@ -1267,7 +1293,14 @@ function montarExtrato_(movimentos, mesRef) {
   return {
     mes: mesRef, repetidosEntrePrints: repetidos, movimentos: movimentos,
     mesDetectado: mesMaisFrequente_(movs.filter(function (m) { return !m.entrada; }).map(function (m) { return m.data; })),
-    tabela: movimentos.map(function (m) { return { imagem: m.imagem, data: m.data, tipo: m.tipo, descricao: m.descricao || '', valor: m.valor, entrada: !!m.entrada, emenda: m.emenda || null }; }),
+    tabela: movimentos.map(function (m, idx) {
+      var mv = movDe[idx] != null ? movs[movDe[idx]] : null, mot = mv && mv.motivoIgnorado;
+      if (mot === 'fora do mês de referência' && mv.data) {
+        var alvo = somarMeses_(mv.data.ano, mv.data.mes, 1);
+        mot = mv.data.ano * 12 + mv.data.mes > mesRef.ano * 12 + mesRef.mes ? 'fora do mês: vai para ' + MESES[alvo.mes - 1].toLowerCase() : 'fora do mês (anterior)';
+      }
+      return { imagem: m.imagem, data: m.data, tipo: m.tipo, descricao: m.descricao || '', valor: m.valor, entrada: !!m.entrada, emenda: m.emenda || null, motivo: mot || (m.emenda ? 'repetido entre prints' : null) };
+    }),
     itens: cls.itens.map(function (m) { return { origem: 'DEB', data: dataTexto_(m.data), descricao: m.descricao, original: m.original, valor: m.valor, parcela: '-' }; }),
     ignorados: cls.ignorados
   };
@@ -1483,3 +1516,193 @@ function faltandoManual_(itens, campos) {
 function reais_(n) { return 'R$ ' + Number(n).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
 
 if (typeof module !== 'undefined') module.exports = { coletaManual_: coletaManual_, extrairJSONManual_: extrairJSONManual_, numeroManual_: numeroManual_, dataManual_: dataManual_ };
+/**
+ * Analises.gs — o que os painéis (família, Trindade, Thuany) mostram além da tabela de categorias:
+ *  - série de 8 meses + o mês, por categoria (e subcategoria), e o próximo mês só com as parcelas já comprometidas;
+ *  - "comprometido × novo" de cada mês (parcelas de compras antigas × compras novas);
+ *  - parcelas que terminam no mês (e as que costumam renovar);
+ *  - ranking das lojas dos últimos 12 meses.
+ *
+ * itensDe(k) -> [{ nome, valor, cat, sub?, parc? {atual,total} }]  (k = chaveMes_)
+ * proxItens   -> [{ nome, valor, cat, sub? }] do mês seguinte (só parcelas já comprometidas)
+ */
+var RENOVA_ = /SEGUR|ALLIANZ|PORTO SEGURO|ANUIDADE|IPVA|MATRIC|LICENCIAMENTO/i;
+
+function analisarItens_(itensDe, K, proxItens) {
+  var meses = []; for (var i = 8; i >= 1; i--) meses.push(somarMesChave_(K, -i)); meses.push(K);
+  var porK = {}; meses.forEach(function (k) { porK[k] = itensDe(k) || []; });
+  var series = {};
+  function serieDe(chave) { return series[chave] = series[chave] || { serie: meses.map(function () { return 0; }), prox: 0 }; }
+  meses.forEach(function (k, idx) {
+    porK[k].forEach(function (it) {
+      serieDe(it.cat).serie[idx] += it.valor;
+      if (it.sub) serieDe(it.cat + '|' + it.sub).serie[idx] += it.valor;
+    });
+  });
+  (proxItens || []).forEach(function (it) { serieDe(it.cat).prox += it.valor; if (it.sub) serieDe(it.cat + '|' + it.sub).prox += it.valor; });
+  Object.keys(series).forEach(function (c) { series[c].serie = series[c].serie.map(r2_); series[c].prox = r2_(series[c].prox); });
+
+  // comprometido × novo (parcela 2 em diante = compra de meses anteriores)
+  var mensal = meses.map(function (k) {
+    var tot = 0, par = 0;
+    porK[k].forEach(function (it) { tot += it.valor; if (it.parc && it.parc.total > 1 && it.parc.atual >= 2) par += it.valor; });
+    return { ano: deChave_(k).ano, mes: deChave_(k).mes, total: r2_(tot), parcelas: r2_(par) };
+  });
+  var kp = somarMesChave_(K, 1), totProx = r2_((proxItens || []).reduce(function (s, it) { return s + it.valor; }, 0));
+  mensal.push({ ano: deChave_(kp).ano, mes: deChave_(kp).mes, total: totProx, parcelas: totProx, futuro: true });
+
+  // terminam neste mês
+  var terminam = porK[K].filter(function (it) { return it.parc && it.parc.total > 1 && it.parc.atual === it.parc.total; })
+    .map(function (it) { return { nome: nomeLoja_(it.nome), valor: r2_(it.valor), cat: it.cat, parcela: it.parc.atual + ' de ' + it.parc.total, renova: RENOVA_.test(it.nome) }; })
+    .sort(function (a, b) { return b.valor - a.valor; });
+
+  // ranking das lojas (12 meses até o mês)
+  var rk = {};
+  for (var j = 0; j < 12; j++) {
+    var kk = somarMesChave_(K, -j), lista = porK[kk] || itensDe(kk) || [];
+    lista.forEach(function (it) {
+      var n = nomeLoja_(it.nome); if (!n) return;
+      var r = rk[n] = rk[n] || { nome: n, total: 0, vezes: 0 };
+      r.total += it.valor; if (!(it.parc && it.parc.atual >= 2)) r.vezes++;
+    });
+  }
+  var ranking = Object.keys(rk).map(function (n) { rk[n].total = r2_(rk[n].total); return rk[n]; })
+    .sort(function (a, b) { return b.total - a.total; }).slice(0, 10);
+
+  return { series: series, mensal: mensal, terminam: terminam, liberaNoProximo: r2_(terminam.reduce(function (s, t) { return s + t.valor; }, 0)), ranking: ranking };
+}
+
+/** "AMAZON BR 10x(nov-ago)", "Kipling - Parcela 2/4", "Kipling (2 de 4)" -> nome da loja para agrupar. */
+function nomeLoja_(nome) {
+  var s = String(nome || '').replace(/\s*\d{1,2}\s*x\s*\([^)]*\)\s*$/i, '').replace(/\s*-\s*Parcela\s*\d+\/\d+\s*$/i, '')
+    .replace(/\s*\(\s*\d+\s*de\s*\d+\s*\)\s*$/i, '').replace(/\s*\((déb|debito|débito|pix)\)\s*$/i, '').trim();
+  return s.length > 40 ? s.slice(0, 40) : s;
+}
+
+/** Aplica as séries nas categorias (e subcategorias) de um painel. */
+function aplicarSeries_(categorias, series, chaveSub) {
+  (categorias || []).forEach(function (c) {
+    var s = series[c.nome]; c.serie = s ? s.serie : null; c.prox = s ? s.prox : 0;
+    if (chaveSub && c.subs) c.subs.forEach(function (sb) { var x = series[c.nome + '|' + sb.nome]; sb.serie = x ? x.serie : null; sb.prox = x ? x.prox : 0; });
+  });
+}
+
+// ---------------------------------------------------------------- Pessoal da Thuany
+// As categorias pessoais dela ficam numa aba oculta do app (App_CatThuany), e não na coluna C da planilha dela:
+// essa coluna é uma lista suspensa das categorias da FAMÍLIA, e as somas da planilha dela usam esse campo.
+
+var ABA_CAT_THUANY = 'App_CatThuany';
+var CATS_THUANY_PADRAO = ['Roupas e calçados', 'Bolsas, joias e acessórios', 'Beleza e cuidados', 'Carro', 'Compras', 'Cursos/Livros', 'Café/Lanche',
+  'Eletrônicos', 'Assinaturas e telefone', 'Presentes', 'Taxas', 'Outros'];
+var PALAVRAS_THUANY_PADRAO = [
+  ['ALLIANZ|SEGURO|POSTO|GASOLINA|AUTOCENTER|KWID|ESTACION|PEDAGIO|OFICINA|PNEU', 'Carro'],
+  ['VIA MIA|RENNER|C&A|CEA|FARM|NIKE|USAFLEX|SANTA LOLLA|AREZZO|HOPE|LEGBOX|DAFITI|MENINASHOES|SOMOS FILHAS|ADIDAS|RIACHUEL|ZARA|SHOES|CALCAD|FARDA|MACACAO|BARRA SHOP|BAZAR', 'Roupas e calçados'],
+  ['KIPLING|VICTOR HUGO|VIVARA|JOIA|JOI\\b|ZEREZES|OCULOS|RAYBAN|RAY BAN|GOCASE|CONSTANCE|ROMMANEL|PANDORA', 'Bolsas, joias e acessórios'],
+  ['SEPHORA|SALLVE|EPOCA|OLLIE|BOTICARIO|NATURA|COSMET|SALAO|BELEZA|UAU BOX|TAPEBOX|SEROTONINA|ESTETICA', 'Beleza e cuidados'],
+  ['HOTMART|KINDLE|BIBLIOTECA|CURSO|LIVR|PURPOSEPAPER|GREENN|EDITORA|UDEMY', 'Cursos/Livros'],
+  ['CHURCHILL|CAFE|CHOCOLATE|TIANGUA|SANTOS DUMONT|BOSSA NOVA|ALINIE|PADARIA|LANCH|RESTAUR', 'Café/Lanche'],
+  ['IPHONE|SAMSUNG|ELETRON|FONE|CELULAR', 'Eletrônicos'],
+  ['CLARO|VIVO|TIM\\b|SPOTIFY|NETFLIX|ASSINATURA|MELIMAIS', 'Assinaturas e telefone'],
+  ['ANUIDADE|IOF|JUROS|MULTA|TARIFA', 'Taxas'],
+  ['MERCADOLIVRE|MERCADO LIVRE|MERC LIVRE|TIKTOK|AMAZON|SHOPEE|SHEIN|MAGALU|AMERICANAS', 'Compras']
+];
+
+function abaCatThuany_(criar) {
+  var ss = planilhaOrcamento_(), sh = ss.getSheetByName(ABA_CAT_THUANY);
+  if (!sh && criar) { sh = ss.insertSheet(ABA_CAT_THUANY); sh.getRange(1, 1, 1, 5).setValues([['Aba', 'Linha', 'Descrição', 'Categoria', 'Atualizado em']]); sh.setFrozenRows(1); sh.hideSheet(); }
+  return sh;
+}
+/** 'aba|linha' -> { desc, categoria } */
+function lerCatThuany_() {
+  var sh = abaCatThuany_(false), out = {};
+  if (!sh || sh.getLastRow() < 2) return out;
+  sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (l) { if (l[0] && l[3]) out[l[0] + '|' + l[1]] = { desc: String(l[2]), categoria: String(l[3]) }; });
+  return out;
+}
+/** dados.itens = [{ aba, linha, descricao, categoria }] (categoria vazia = tirar a escolha) */
+function salvarCatThuany_(dados, email) {
+  var sh = abaCatThuany_(true), n = Math.max(sh.getLastRow() - 1, 0);
+  var vals = n ? sh.getRange(2, 1, n, 5).getValues() : [], idx = {};
+  vals.forEach(function (l, i) { idx[l[0] + '|' + l[1]] = i; });
+  var novos = [];
+  (dados.itens || []).forEach(function (it) {
+    var k = it.aba + '|' + it.linha, linha = [it.aba, Number(it.linha), String(it.descricao || ''), String(it.categoria || ''), new Date()];
+    if (idx[k] != null) vals[idx[k]] = linha; else { idx[k] = vals.length + novos.length; novos.push(linha); }
+  });
+  if (vals.length) sh.getRange(2, 1, vals.length, 5).setValues(vals);
+  if (novos.length) sh.getRange(vals.length + 2, 1, novos.length, 5).setValues(novos);
+  invalidarCache_();
+  return { ok: true, gravados: (dados.itens || []).length };
+}
+
+function sugerirCatThuany_(desc, palavras) {
+  var d = String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  for (var i = 0; i < palavras.length; i++) {
+    try { if (new RegExp(palavras[i][0], 'i').test(d)) return palavras[i][1]; } catch (e) { }
+  }
+  return null;
+}
+
+function calcularPessoalThuany_(reg, cfg, K, mesesAnt) {
+  var salvos = lerCatThuany_(), cats = cfg.categoriasThuany || CATS_THUANY_PADRAO;
+  var palavras = (cfg.palavrasThuany || []).map(function (p) { return [p.palavra, p.categoria]; }).concat(PALAVRAS_THUANY_PADRAO);
+  var EV = reg.eventos || {};
+  function catDe(aba, linha, desc) {
+    var s = salvos[aba + '|' + linha];
+    if (s && norm_(s.desc) === norm_(desc)) return { cat: s.categoria, sugerida: false };
+    var g = sugerirCatThuany_(desc, palavras);
+    return { cat: g && cats.indexOf(g) >= 0 ? g : 'Sem categoria', sugerida: !!g };
+  }
+  function itensDe(k) {
+    var out = [];
+    reg.thuany.forEach(function (t) {
+      if (t.pessoa !== 'Meu' || t.valores[k] == null) return;
+      var aba = nomesDoAno_(t.ano).abaThuany, c = catDe(aba, t.linha, t.descricao), tot = totalDoRotulo_(t.descricao);
+      var at = tot ? parcelaDoRotulo_(t.descricao, +k, t.ano) : null, e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
+      out.push({ nome: t.descricao, valor: t.valores[k], categoria: c.cat, sugerida: c.sugerida, origem: 'SAN', aba: aba, linha: t.linha,
+        parcela: at ? at + ' de ' + tot : '-', parc: at ? { atual: at, total: tot } : null, evento: e.evento || '' });
+    });
+    reg.xp.forEach(function (x) {
+      if (x.k !== k || norm_(x.categoria) !== 'PESSOAL THUANY') return;
+      var aba = nomesDoAno_(deChave_(x.k).ano).abaANO, nome = x.nome || x.estab, c = catDe(aba, x.linha, nome);
+      out.push({ nome: nome, valor: x.valor, categoria: c.cat, sugerida: c.sugerida, origem: origemXP_(x), aba: aba, linha: x.linha,
+        parcela: x.parcela, parc: lerParcela_(x.parcela), data: x.data, evento: '' });
+    });
+    return out;
+  }
+  var atual = itensDe(K), hist = mesesAnt.map(itensDe);
+  var comDados = hist.filter(function (h) { return h.length; }).length;
+  var porCat = {};
+  atual.forEach(function (it) { var c = porCat[it.categoria] = porCat[it.categoria] || { nome: it.categoria, valor: 0, itens: [] }; c.valor += it.valor; c.itens.push(it); });
+  hist.forEach(function (h) { h.forEach(function (it) { var c = porCat[it.categoria] = porCat[it.categoria] || { nome: it.categoria, valor: 0, itens: [] }; c.hist = (c.hist || 0) + it.valor; }); });
+  var categorias = Object.keys(porCat).map(function (n) {
+    var c = porCat[n]; c.valor = r2_(c.valor); c.media = comDados ? r2_((c.hist || 0) / comDados) : null; delete c.hist;
+    c.itens.sort(function (a, b) { return b.valor - a.valor; }); return c;
+  }).filter(function (c) { return c.valor > 0 || c.media; }).sort(function (a, b) { return b.valor - a.valor; });
+  // parcelas que ainda vão cair: o que já está nas colunas dos meses seguintes
+  var futuras = [];
+  for (var a = 1; a <= 6; a++) {
+    var kf = somarMesChave_(K, a), lista = itensDe(kf).map(function (it) { return { nome: it.nome, parcela: it.parcela, valor: it.valor, categoria: it.categoria, origem: it.origem }; });
+    if (lista.length) futuras.push({ ano: deChave_(kf).ano, mes: deChave_(kf).mes, total: r2_(lista.reduce(function (s, x) { return s + x.valor; }, 0)), itens: lista });
+  }
+  var kp1 = somarMesChave_(K, 1);
+  var an = analisarItens_(function (k) { return itensDe(k).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria, parc: it.parc }; }); }, K,
+    itensDe(kp1).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria }; }));
+  aplicarSeries_(categorias, an.series, false);
+  // linhas sem categoria escolhida nos últimos 12 meses (para a tela "Classificar")
+  var vistos = {}, aClassificar = [];
+  [atual].concat(hist).forEach(function (h) {
+    h.forEach(function (it) {
+      var k = it.aba + '|' + it.linha; if (vistos[k]) { vistos[k].total = r2_(vistos[k].total + it.valor); return; }
+      var s = salvos[k]; if (s && norm_(s.desc) === norm_(it.nome)) return;
+      vistos[k] = { aba: it.aba, linha: it.linha, descricao: it.nome, sugestao: it.categoria === 'Sem categoria' ? '' : it.categoria, total: r2_(it.valor) };
+      aClassificar.push(vistos[k]);
+    });
+  });
+  var total = r2_(atual.reduce(function (s, it) { return s + it.valor; }, 0));
+  var media = comDados ? r2_(hist.reduce(function (s, h) { return s + h.reduce(function (x, it) { return x + it.valor; }, 0); }, 0) / comDados) : null;
+  return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias, futuras: futuras, categoriasLista: cats,
+    aClassificar: aClassificar, analise: { mensal: an.mensal, terminam: an.terminam, liberaNoProximo: an.liberaNoProximo, ranking: an.ranking } };
+}
+function nomesDoAno_(a) { return { abaANO: "ANO" + String(a).slice(2), abaThuany: "Lançamentos" + String(a).slice(2) }; }
+function lerCatThuany_() { return (typeof MOCK_CAT_THU !== "undefined" && MOCK_CAT_THU) || {}; }

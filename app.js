@@ -125,7 +125,7 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 
 // ------------------------------------------------------------------ API
 
-var ACOES_QUE_GRAVAM = { definirEvento: 1, redefinir: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
+var ACOES_QUE_GRAVAM = { editarFixoDoMes: 1, salvarCatThuany: 1, definirEvento: 1, redefinir: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
   parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1 };
 function api(acao, dados) {
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) limparCachePainel();
@@ -228,7 +228,9 @@ function carregarInicio(ref) {
     S.envioRef = r.painel.ref;   // Enviar e Manual abrem no mês do painel; quem troca de mês é você
     S.lanc = null; S.fixos = null;
     render();
+    if (r.fixosAuto && r.fixosAuto.lancadas) toast('Contas fixas de ' + MESES[r.fixosAuto.mes - 1].toLowerCase() + ' lançadas sozinhas (' + r.fixosAuto.lancadas + '). Falta a luz.');
     completarPainel(S.ref).then(function () { prefetchAnteriores(S.ref); }, function () { });
+    pegarCompartilhados();
   }).catch(function (e) {
     S.ocupado = null;
     if (e.codigo === 'SEM_PERMISSAO' || e.codigo === 'LOGIN_INVALIDO') { gravarLocal('token', null); renderLogin(e.message); return; }
@@ -274,6 +276,11 @@ function selo(o) {
   if (o === 'SANTRI') return '<span class="selo SAN tri">SAN<i>TRI</i></span>';   // Santander do Trindade
   var t = { XP: 'XP', SAN: 'SAN', DEB: 'DÉB', MAN: 'MAN', PIX: 'PIX', FIX: 'FIXO', NU: 'NU' }[o] || o; return '<span class="selo ' + esc(o) + '">' + t + '</span>';
 }
+/** Débitos da Thuany: Pix ganha o selo PIX (verde-água); débito no cartão, DÉB (laranja). */
+function seloItem(i) {
+  if (i && i.origem === 'DEB' && /^pix\b|pix enviado|\bpix\b/i.test(String(i.descricao || '') + ' ' + String(i.original || ''))) return '<span class="selo PIXD">PIX</span>';
+  return selo(i && i.origem);
+}
 function nav() {
   var itens = [['painel', 'Painel'], ['lancamentos', 'Lançamentos'], ['enviar', 'Enviar'], ['manual', 'Manual'], ['ajustes', 'Ajustes']];
   var atual = S.aba === 'revisao' ? 'enviar' : S.aba;
@@ -314,13 +321,19 @@ function telaPainel() {
   // "Eventos separados": o mês mostra só o dia a dia; as viagens ficam no quadro Eventos (o repasse não muda)
   var pv = S.eventosSeparados && p.semEventos ? Object.assign({}, p, p.semEventos) : p;
   var chipsEv = p.semEventos ? '<div class="chips peq"><button class="chip ' + (!S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="0">Mês com os eventos</button><button class="chip ' + (S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="1">Eventos separados</button></div>' : '';
-  return h + kpis(pv) + chipsEv + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) + cardEventos(p.eventos, 'fam') + '</div><div>' + repasse(p) + compromissos(p) + '</div></div>';
+  var an = p.analise;
+  return h + kpis(pv) + chipsEv + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
+    pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase()) +
+    cardEventos(p.eventos, 'fam') + cardRanking(an, 'família · últimos 12 meses') + '</div><div>' + repasse(p) +
+    (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + '</div></div>';
 }
 
 function situacaoArquivos(p) {
   // feito = lançado pelo app; andamento = revisão pela metade ("SAN 20/30"); falta = nada enviado ainda
   var s = p.situacao; if (!s || s.antigo) return '';
-  var lista = [['XP', 'XP', s.xp, '#FBC105', '#000000'], ['SAN', 'SAN', s.san, '#B90020', '#FFFFFF'], ['DEB', 'DÉB', s.deb, '#B90020', '#FFFFFF'], ['NU', 'NU', s.nu, '#693BAA', '#FFFFFF']];
+  var lista = [['XP', 'XP', s.xp, '#FBC105', '#000000'], ['SAN', 'SAN', s.san, '#B90020', '#FFFFFF'], ['DEB', 'DÉB', s.deb, '#E8590C', '#FFFFFF'], ['NU', 'NU', s.nu, '#693BAA', '#FFFFFF']];
+  // 5º: contas fixas da casa — "feito" quando a luz do mês foi lançada; as outras entram sozinhas no 1º acesso do mês
+  if ('luz' in s) lista.push(['FIX', 'CASA', s.luz, '#0F6E56', '#FFFFFF']);
   var falta = 0;
   var botoes = lista.map(function (x) {
     var pr = s.progresso && s.progresso[x[0]], lido = s.lidos && s.lidos[x[0]];
@@ -328,12 +341,13 @@ function situacaoArquivos(p) {
     if (pr && pr.total > 0 && pr.lancados < pr.total) { est = 'andamento'; conta = pr.lancados + '/' + pr.total; }
     else if (x[2]) est = 'feito';
     else if (lido) { est = 'andamento'; conta = pr ? pr.lancados + '/' + pr.total : 'lido'; }
+    if (x[0] === 'FIX' && !x[2]) { est = 'falta'; if (s.fix) conta = 'luz'; }
     if (est === 'falta') falta++;
     var rot = { desligado: 'desabilitado', feito: 'lançado', falta: 'falta enviar', andamento: 'revisão em andamento ' + conta }[est];
-    return '<button class="arq-ico ' + est + '" style="--cor:' + x[3] + ';--corTexto:' + x[4] + '" data-a="' + (est === 'falta' || est === 'andamento' ? 'irEnviar' : 'nada') + '" aria-label="' + x[1] + ': ' + rot + '">' +
+    return '<button class="arq-ico ' + est + '" style="--cor:' + x[3] + ';--corTexto:' + x[4] + '" data-a="' + (est === 'falta' || est === 'andamento' ? 'irEnviar' : 'nada') + '" aria-label="' + x[1] + ': ' + (x[0] === 'FIX' && est === 'falta' ? 'falta o valor da luz' : rot) + '">' +
       x[1] + (est === 'feito' ? '<i>✓</i>' : '') + (conta ? '<small>' + conta + '</small>' : '') + '</button>';
   }).join('');
-  return '<div class="arquivos">' + botoes + (falta ? '<span class="suave" style="font-size:12px">' + (falta === 1 ? 'falta 1 arquivo' : 'faltam ' + falta + ' arquivos') + '</span>' : '') + '</div>';
+  return '<div class="arquivos">' + botoes + (falta ? '<span class="suave" style="font-size:12px">' + (falta === 1 ? 'falta 1 item' : 'faltam ' + falta + ' itens') + '</span>' : '') + '</div>';
 }
 
 function kpis(p) {
@@ -389,10 +403,13 @@ function categorias(p) {
     if (aberto && !g.subs) h += '<div class="subs"><span class="suave" style="font-size:12px">carregando…</span></div>';
     if (aberto && g.subs) {
       var ms = Math.max.apply(null, g.subs.map(function (s) { return s.valor; }).concat([1]));
-      h += '<div class="subs">' + g.subs.map(function (s) {
-        return '<div class="s"><span class="nome" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(s.nome) + '</span>' +
+      S.abertosSub = S.abertosSub || {};
+      h += '<div class="subs">' + graficoSerie(g.serie, g.prox, g.media, p.ref) + g.subs.map(function (s) {
+        var idS = g.nome + '|' + s.nome, abS = !!S.abertosSub[idS] && s.serie;
+        return '<' + (s.serie ? 'button data-a="abrirSub" data-v="' + esc(idS) + '"' : 'div') + ' class="s' + (s.serie ? ' clicavel' : '') + '"><span class="nome" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + (s.serie ? (abS ? '▾ ' : '▸ ') : '') + esc(s.nome) + '</span>' +
           '<span class="trilho"><i style="width:' + Math.round(s.valor / ms * 100) + '%"></i></span><span>' + num(s.valor, 0) + '</span>' +
-          '<span class="' + corVar(s.diferenca) + '">' + (Math.abs(s.diferenca) < 1 ? '—' : sinal(s.diferenca)) + '</span></div>';
+          '<span class="' + corVar(s.diferenca) + '">' + (Math.abs(s.diferenca) < 1 ? '—' : sinal(s.diferenca)) + '</span></' + (s.serie ? 'button' : 'div') + '>' +
+          (abS ? '<div class="sub-graf">' + graficoSerie(s.serie, s.prox, s.media, p.ref) + '</div>' : '');
       }).join('') + '<div class="rodape"><span>' + (g.porItem ? 'Itens do mês · diferença vs média' : 'Diferença vs média 12m') + '</span>' +
         '<a href="#" data-a="verLanc" data-v="' + esc(g.nome) + '" style="font-weight:600">Ver lançamentos →</a></div></div>';
     }
@@ -462,10 +479,73 @@ function compromissos(p) {
 function listaSimples(itens, vazio) {
   if (!itens.length) return '<span class="suave" style="font-size:13px">' + vazio + '</span>';
   return '<div>' + itens.map(function (x) {
-    return '<div class="item">' + selo(x.origem) + '<div class="meio"><b>' + esc(semParcelaUnica(x.nome)) + '</b>' + (x.evento ? '<small><span class="tag-evento">' + esc(x.evento) + '</span></small>' : '') + '</div><span class="valor">' + brl(x.valor) + '</span></div>';
+    return '<div class="item">' + seloItem(x) + '<div class="meio"><b>' + esc(semParcelaUnica(x.nome)) + '</b>' + (x.evento ? '<small><span class="tag-evento">' + esc(x.evento) + '</span></small>' : '') + '</div><span class="valor">' + brl(x.valor) + '</span></div>';
   }).join('') + '</div>';
 }
 function soma(arr) { return arr.reduce(function (s, x) { return s + Number(x.valor || 0); }, 0); }
+
+// ------------------------------------------------------------------ gráficos (0.5.7)
+
+var CORES_PIZZA = ['#0d9488', '#534AB7', '#D85A30', '#BA7517', '#378ADD', '#D4537E', '#1D9E75', '#7F77DD', '#E8590C', '#5DCAA5', '#993556', '#888780'];
+/** 8 meses anteriores + o mês (destaque) + o próximo só com as parcelas já comprometidas (tracejado) e a média de 12m em cima. */
+function graficoSerie(serie, prox, media, ref) {
+  if (!serie) return '';
+  var meses = []; for (var i = 8; i >= 1; i--) meses.push(somarMes(ref, -i)); meses.push(ref); var px = somarMes(ref, 1);
+  var maior = Math.max.apply(null, serie.concat([prox || 0, media || 0, 1])), H = 64;
+  var col = function (val, m, cls, extra) {
+    return '<div class="gs-col ' + cls + '"><span class="gs-v">' + (val >= 1000 ? num(val / 1000, 1) + 'k' : num(val, 0)) + '</span>' +
+      '<i style="height:' + Math.max(2, Math.round(val / maior * H)) + 'px">' + (extra || '') + '</i><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+  };
+  var marca = media ? '<b class="gs-media" style="bottom:' + Math.round(media / maior * H) + 'px" title="média 12m"></b>' : '';
+  return '<div class="gs"><div class="gs-cols">' + serie.map(function (v, i) { return col(v, meses[i], i === 8 ? 'atual' : ''); }).join('') +
+    col(prox || 0, px, 'prox', marca) + '</div><div class="gs-leg"><span>8 meses e ' + MES3[ref.mes - 1] + '</span><span><i class="tracejado"></i>' + MES3[px.mes - 1] + ': parcelas já comprometidas' +
+    (media ? ' · média 12m ' + brl0(media) : '') + '</span></div></div>';
+}
+/** Gráfico circular com % e valor em R$ ao lado. */
+function pizza(lista, titulo, sub) {
+  var itens = lista.filter(function (x) { return x.valor > 0; }).sort(function (a, b) { return b.valor - a.valor; });
+  if (!itens.length) return '';
+  if (itens.length > 9) { var resto = itens.slice(8); itens = itens.slice(0, 8).concat([{ nome: 'Outras (' + resto.length + ')', valor: soma(resto) }]); }
+  var tot = soma(itens), a0 = -Math.PI / 2, R = 52, r = 34, cx = 60, cy = 60;
+  var fatias = itens.map(function (x, i) {
+    var ang = x.valor / tot * Math.PI * 2, a1 = a0 + ang, larga = ang > Math.PI ? 1 : 0;
+    var p = function (rad, a) { return (cx + rad * Math.cos(a)).toFixed(2) + ' ' + (cy + rad * Math.sin(a)).toFixed(2); };
+    var d = itens.length === 1 ? 'M ' + p(R, 0) + ' A ' + R + ' ' + R + ' 0 1 1 ' + p(R, Math.PI) + ' A ' + R + ' ' + R + ' 0 1 1 ' + p(R, 0) + ' M ' + p(r, 0) + ' A ' + r + ' ' + r + ' 0 1 0 ' + p(r, Math.PI) + ' A ' + r + ' ' + r + ' 0 1 0 ' + p(r, 0)
+      : 'M ' + p(R, a0) + ' A ' + R + ' ' + R + ' 0 ' + larga + ' 1 ' + p(R, a1) + ' L ' + p(r, a1) + ' A ' + r + ' ' + r + ' 0 ' + larga + ' 0 ' + p(r, a0) + ' Z';
+    a0 = a1;
+    return '<path d="' + d + '" fill="' + CORES_PIZZA[i % CORES_PIZZA.length] + '" fill-rule="evenodd"></path>';
+  }).join('');
+  return '<div class="card">' + cab(titulo, sub || '', true) + '<div class="pizza"><svg viewBox="0 0 120 120" role="img" aria-label="' + esc(titulo) + '">' + fatias +
+    '<text x="60" y="58" text-anchor="middle" class="pz-t">' + brl0(tot) + '</text><text x="60" y="72" text-anchor="middle" class="pz-s">total</text></svg>' +
+    '<div class="pz-leg">' + itens.map(function (x, i) {
+      return '<div><i style="background:' + CORES_PIZZA[i % CORES_PIZZA.length] + '"></i><span class="pz-n">' + esc(rotuloCat(x.nome) || x.nome) + '</span><b>' + Math.round(x.valor / tot * 100) + '%</b><span class="pz-v">' + brl0(x.valor) + '</span></div>';
+    }).join('') + '</div></div></div>';
+}
+/** Barras do mês divididas: parcelas de compras antigas × compras novas (o último é o mês seguinte, só parcelas). */
+function cardComprometido(mensal, titulo) {
+  if (!mensal || !mensal.length) return '';
+  var maior = Math.max.apply(null, mensal.map(function (m) { return m.total; }).concat([1])), H = 70;
+  return '<div class="card">' + cab(titulo || 'Comprometido × novo', 'parcelas de compras antigas × compras do mês', true) + '<div class="cn">' + mensal.map(function (m, i) {
+    var hp = Math.round(m.parcelas / maior * H), hn = Math.round((m.total - m.parcelas) / maior * H), atual = i === mensal.length - 2;
+    return '<div class="cn-col' + (atual ? ' atual' : '') + (m.futuro ? ' futuro' : '') + '"><span class="gs-v">' + (m.total >= 1000 ? num(m.total / 1000, 1) + 'k' : num(m.total, 0)) + '</span>' +
+      '<span class="cn-pilha"><i class="novo" style="height:' + Math.max(0, hn) + 'px"></i><i class="parc" style="height:' + Math.max(m.parcelas ? 2 : 0, hp) + 'px"></i></span><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+  }).join('') + '</div><div class="legenda"><span><i class="parc"></i>Parcelas antigas</span><span><i></i>Compras novas</span><span><i class="tracejado"></i>Próximo mês (já comprometido)</span></div></div>';
+}
+function cardTerminam(an) {
+  if (!an || !an.terminam || !an.terminam.length) return '';
+  var renov = an.terminam.filter(function (t) { return t.renova; });
+  return '<div class="card">' + cab('Terminam neste mês', 'libera ' + brl(an.liberaNoProximo) + ' a partir do mês que vem', true) + an.terminam.map(function (t) {
+    return '<div class="item"><div class="meio"><b>' + esc(t.nome) + '</b><small>' + esc(t.parcela) + ' · ' + esc(rotuloCat(t.cat) || t.cat || '') + (t.renova ? ' · <b class="alta">costuma renovar</b>' : '') + '</small></div><span class="valor">' + brl(t.valor) + '</span></div>';
+  }).join('') + (renov.length ? '<span class="suave" style="font-size:12px">Fique de olho na renovação de ' + renov.map(function (t) { return esc(t.nome); }).join(', ') + ': ela costuma vir logo depois.</span>' : '') + '</div>';
+}
+function cardRanking(an, sub) {
+  if (!an || !an.ranking || !an.ranking.length) return '';
+  var maior = an.ranking[0].total || 1;
+  return '<div class="card">' + cab('Onde mais gastou', sub || 'lojas dos últimos 12 meses', true) + an.ranking.map(function (r, i) {
+    return '<div class="rk"><span class="rk-n">' + (i + 1) + '</span><span class="rk-nome">' + esc(r.nome) + '<small>' + r.vezes + (r.vezes === 1 ? ' compra' : ' compras') + '</small></span>' +
+      '<span class="trilho"><i style="width:' + Math.round(r.total / maior * 100) + '%"></i></span><span class="v">' + brl0(r.total) + '</span></div>';
+  }).join('') + '</div>';
+}
 
 function pessoalTrindade(p) {
   var pt = p.pessoalTrindade;
@@ -474,7 +554,7 @@ function pessoalTrindade(p) {
   // com "eventos separados", o mês mostra só o dia a dia e as viagens ficam no quadro de eventos
   var cats = pt.categorias.map(function (c) {
     var itens = separar ? c.itens.filter(function (i) { return !i.evento; }) : c.itens;
-    return { nome: c.nome, media: c.media, itens: itens, valor: soma(itens) };
+    return { nome: c.nome, media: c.media, itens: itens, valor: soma(itens), serie: c.serie, prox: c.prox };
   }).filter(function (c) { return c.valor > 0 || c.media; }).sort(function (a, b) { return b.valor - a.valor; });
   var total = soma(cats), maior = Math.max.apply(null, cats.map(function (c) { return Math.max(c.valor, c.media || 0); }).concat([1]));
   var h = '<div class="kpis"><div class="kpi"><span class="rot">Gasto pessoal · Trindade</span><span class="num">' + brl(total) + '</span>' +
@@ -490,17 +570,19 @@ function pessoalTrindade(p) {
       var linha = '<div class="grupo"><button class="lin" data-a="abrirPes" data-v="' + esc(c.nome) + '" aria-expanded="' + ab + '"><span class="suave" style="font-size:11px">' + (ab ? '▾' : '▸') + '</span>' +
         '<span class="nome">' + esc(c.nome) + '</span><span class="trilho"><i style="width:' + Math.round(c.valor / maior * 100) + '%"></i></span><span class="num">' + num(c.valor, 0) + '</span>' +
         '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
-      if (ab) linha += '<div class="subs">' + c.itens.map(function (i) {
-        return '<div class="item">' + selo(i.origem) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + '</b><small>' + (i.data ? esc(String(i.data).slice(0, 5)) : '') +
+      if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + c.itens.map(function (i) {
+        return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + '</b><small>' + (i.data ? esc(String(i.data).slice(0, 5)) : '') +
           (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>';
       }).join('') + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
+  h += pizza(cats.map(function (c) { return { nome: c.nome, valor: c.valor }; }), 'Para onde foi o dinheiro', 'pessoal · Trindade');
   h += cardEventos(pt.eventos, 'pes');
+  if (pt.analise) h += cardComprometido(pt.analise.mensal, 'Comprometido × novo · Trindade') + cardTerminam(pt.analise) + cardRanking(pt.analise);
   if (pt.futuras.length) h += '<div class="card">' + cab('Parcelas pessoais que ainda vão cair', 'próximos 6 meses', true) + pt.futuras.map(function (f) {
     var ab = !!S.abertosPes['fut' + f.ano + f.mes];
     return '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:4px 0" data-a="abrirPes" data-v="fut' + f.ano + f.mes + '"><div class="meio"><b>' + (ab ? '▾ ' : '▸ ') + mesCurto(f) + '</b><small>' + f.itens.length + (f.itens.length > 1 ? ' parcelas' : ' parcela') + '</small></div><span class="valor">' + brl(f.total) + '</span></button>' +
-      (ab ? f.itens.map(function (i) { return '<div class="item">' + selo(i.origem) + '<div class="meio"><b>' + esc(i.nome) + '</b><small>' + esc(i.parcela) + ' · ' + esc(i.categoria || '') + (i.projetada ? ' · previsto' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '');
+      (ab ? f.itens.map(function (i) { return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(i.nome) + '</b><small>' + esc(i.parcela) + ' · ' + esc(i.categoria || '') + (i.projetada ? ' · previsto' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '');
   }).join('') + '</div>';
   return h;
 }
@@ -521,15 +603,55 @@ function cardEventos(lista, pref) {
   }).join('') + '</div>';
 }
 function pessoalThuany(p) {
-  var xp = p.pessoais.thuanyNoXP, san = p.pessoais.thuany, mae = p.pessoais.mae, tri = p.pessoais.soTrindade || [];
-  return '<div class="kpis"><div class="kpi"><span class="rot">Pessoal Thuany</span><span class="num">' + brl(soma(san)) + '</span><span class="det">informativo</span></div>' +
-    '<div class="kpi"><span class="rot">No cartão XP</span><span class="num">' + brl(soma(xp)) + '</span><span class="det">entra no repasse</span></div></div>' +
-    '<div class="card">' + cab('Pessoais no cartão XP da família', 'Thuany repassa o valor integral a Trindade', true) + listaSimples(xp, 'Nenhum neste mês.') +
+  var xp = p.pessoais.thuanyNoXP, mae = p.pessoais.mae, tri = p.pessoais.soTrindade || [], pt = p.pessoalThuany;
+  if (!pt) return '<div class="carregando"><div class="roda"></div>carregando…</div>';
+  if (S.classThu) return telaClassificarThuany(pt);
+  S.abertosPes = S.abertosPes || {};
+  var cats = pt.categorias, maior = Math.max.apply(null, cats.map(function (c) { return Math.max(c.valor, c.media || 0); }).concat([1]));
+  var h = '<div class="kpis"><div class="kpi"><span class="rot">Gasto pessoal · Thuany</span><span class="num">' + brl(pt.total) + '</span>' +
+    (pt.media != null ? '<span class="det">média ' + v(brl0(pt.media)) + (pt.mesesNaMedia < 12 ? ' (' + pt.mesesNaMedia + (pt.mesesNaMedia > 1 ? ' meses' : ' mês') + ')' : ' 12m') + '</span>' : '') +
+    '<span class="det">fora do rateio</span></div>' +
+    '<div class="kpi"><span class="rot">No cartão XP</span><span class="num">' + brl(soma(xp)) + '</span><span class="det">entra no repasse</span></div></div>';
+  if (pt.aClassificar.length) h += '<div class="aviso" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><b>' + pt.aClassificar.length + '</b> ' + (pt.aClassificar.length > 1 ? 'gastos dos últimos 12 meses estão' : 'gasto dos últimos 12 meses está') + ' com categoria sugerida ou sem categoria.</span><button class="botao peq" data-a="classThu">Classificar</button></div>';
+  h += '<div class="card tab-cat" style="gap:6px">' + cab('Categorias pessoais', 'toque para ver os gastos') +
+    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span><span>Média</span><span>Itens</span></div>' +
+    (cats.length ? cats.map(function (c) {
+      var id = 'thu|' + c.nome, ab = !!S.abertosPes[id];
+      var linha = '<div class="grupo"><button class="lin" data-a="abrirPes" data-v="' + esc(id) + '" aria-expanded="' + ab + '"><span class="suave" style="font-size:11px">' + (ab ? '▾' : '▸') + '</span>' +
+        '<span class="nome">' + esc(c.nome) + '</span><span class="trilho"><i style="width:' + Math.round(c.valor / maior * 100) + '%"></i></span><span class="num">' + num(c.valor, 0) + '</span>' +
+        '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
+      if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + c.itens.map(function (i) {
+        return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + '</b><small>' + (parcelaReal(i.parcela) ? esc(i.parcela) : '') +
+          (i.sugerida ? (parcelaReal(i.parcela) ? ' · ' : '') + 'categoria sugerida' : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>';
+      }).join('') + '</div>';
+      return linha + '</div>';
+    }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
+  h += pizza(cats.map(function (c) { return { nome: c.nome, valor: c.valor }; }), 'Para onde foi o dinheiro', 'pessoal · Thuany');
+  if (pt.analise) h += cardComprometido(pt.analise.mensal, 'Comprometido × novo · Thuany') + cardTerminam(pt.analise) + cardRanking(pt.analise);
+  if (pt.futuras.length) h += '<div class="card">' + cab('Parcelas pessoais que ainda vão cair', 'próximos 6 meses', true) + pt.futuras.map(function (f) {
+    var id = 'thufut' + f.ano + f.mes, ab = !!S.abertosPes[id];
+    return '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:4px 0" data-a="abrirPes" data-v="' + id + '"><div class="meio"><b>' + (ab ? '▾ ' : '▸ ') + mesCurto(f) + '</b><small>' + f.itens.length + (f.itens.length > 1 ? ' parcelas' : ' parcela') + '</small></div><span class="valor">' + brl(f.total) + '</span></button>' +
+      (ab ? f.itens.map(function (i) { return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(i.nome) + '</b><small>' + esc(i.parcela) + ' · ' + esc(i.categoria || '') + '</small></div><span class="valor">' + brl(i.valor) + '</span></div>'; }).join('') : '');
+  }).join('') + '</div>';
+  h += '<div class="card">' + cab('Pessoais no cartão XP da família', 'Thuany repassa o valor integral a Trindade', true) + listaSimples(xp, 'Nenhum neste mês.') +
     (xp.length ? '<div class="linha-valor" style="border-top:1px solid var(--linha);padding-top:10px"><span>Somado no repasse do mês</span><b>+' + NB + brl(soma(xp)) + '</b></div>' : '') + '</div>' +
     (tri.length ? '<div class="card">' + cab('Pagos pela Thuany para o Trindade', 'Trindade devolve o valor integral: desconta do repasse', true) + listaSimples(tri, '') +
       '<div class="linha-valor" style="border-top:1px solid var(--linha);padding-top:10px"><span>Descontado do repasse</span><b>−' + NB + brl(soma(tri)) + '</b></div></div>' : '') +
-    '<div class="card">' + cab('Santander e débito · Thuany', 'informativo · não entra no rateio', true) + listaSimples(san, 'Nenhum neste mês.') + '</div>' +
     '<div class="card">' + cab('Mãe Thuany', 'informativo · não entra no rateio', true) + listaSimples(mae, 'Nenhum lançamento em ' + MESES[p.ref.mes - 1].toLowerCase() + '.') + '</div>';
+  return h;
+}
+/** Classificação em lote: o app sugere pela loja; a Thuany confirma ou troca e salva tudo de uma vez. */
+function telaClassificarThuany(pt) {
+  S.classSel = S.classSel || {};
+  var opcoes = function (sel) { return '<option value="">— sem categoria —</option>' + pt.categoriasLista.map(function (c) { return '<option' + (c === sel ? ' selected' : '') + '>' + esc(c) + '</option>'; }).join(''); };
+  return '<div class="card">' + cab('Classificar gastos da Thuany', pt.aClassificar.length + ' itens dos últimos 12 meses · a sugestão vem pela loja') +
+    '<span class="suave" style="font-size:12.5px">As categorias ficam guardadas no app; a planilha da Thuany não muda.</span>' +
+    pt.aClassificar.map(function (it, i) {
+      var k = it.aba + '|' + it.linha, sel = S.classSel[k] != null ? S.classSel[k] : it.sugestao;
+      return '<div class="item"><div class="meio"><b>' + esc(it.descricao) + '</b><small>' + esc(it.aba) + ', linha ' + it.linha + ' · ' + brl(it.total) + (it.sugestao ? ' · sugerida' : '') + '</small></div>' +
+        '<select data-c="classThuSel" data-v="' + esc(k) + '" style="max-width:48%">' + opcoes(sel) + '</select></div>';
+    }).join('') +
+    '<button class="botao" data-a="salvarClassThu">Salvar todas</button><button class="botao sec" data-a="fecharClassThu">Voltar</button></div>';
 }
 
 // ------------------------------------------------------------------ lançamentos
@@ -557,6 +679,9 @@ function telaLancamentos() {
     if (f.grupo && grupoDaCategoria(i.categoria) !== f.grupo) return false;
     return true;
   });
+  var aRev = S.lanc.aRevisar || [];
+  if (aRev.length) h += '<div class="card a-revisar"><div class="cab"><h3>A revisar</h3><span class="suave">vieram do envio de outro mês · entram na revisão deste mês · ainda não somam</span></div>' +
+    aRev.map(function (t) { return '<div class="item">' + seloItem(t) + '<div class="meio"><b>' + esc(t.descricao) + '</b><small>' + esc(String(t.data).slice(0, 5)) + ' · veio do envio de ' + esc(t.trazidoDe || '') + '</small></div><span class="valor">' + brl(t.valor) + '</span></div>'; }).join('') + '</div>';
   h += '<div class="linha-valor"><span>' + itens.length + ' lançamentos · toque para ver detalhes</span><b>' + brl(soma(itens)) + '</b></div>';
   h += '<button class="botao sec peq" style="align-self:flex-start" data-a="desfazer">↶ Desfazer último lançamento</button>';
   var blocos = {}, ordem = [];
@@ -585,7 +710,7 @@ function grupoDaCategoria(cat) {
 }
 function itemLanc(i) {
   var aberto = S.lancAberto === i.id, n = i.subitens && i.subitens.length > 1 ? i.subitens.length : 0;
-  var h = '<div class="item-bloco"><div class="item clicavel" data-a="abrirLanc" data-v="' + esc(i.id) + '">' + selo(i.origem) + '<div class="meio"><b>' + (n ? (aberto ? '▾ ' : '▸ ') : '') + esc(semParcelaUnica(i.descricao)) + '</b>' +
+  var h = '<div class="item-bloco"><div class="item clicavel" data-a="abrirLanc" data-v="' + esc(i.id) + '">' + seloItem(i) + '<div class="meio"><b>' + (n ? (aberto ? '▾ ' : '▸ ') : '') + esc(semParcelaUnica(i.descricao)) + '</b>' +
     '<small>' + (n ? n + ' itens · ' : '') + esc(rotuloCat(i.categoria) || 'sem categoria') + ' · ' + esc(i.pessoa) + (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + tagEvento(i) + '</small>';
   h += '</div><span class="valor">' + brl(i.valor) + '</span></div>';
   if (aberto) {
@@ -640,6 +765,8 @@ function telaEnviar() {
   }
   if (S.ocupado) return h + caixaCarga();
   if (S.coleta && igual(S.coleta.ref, r)) return h + telaColeta();
+  h += blocoEmail();
+  if (S.compartilhados) { var cps = S.compartilhados; S.compartilhados = null; setTimeout(function () { soltarArquivos(cps); toast(cps.length + (cps.length > 1 ? ' arquivos recebidos' : ' arquivo recebido') + ' pelo Compartilhar.'); }, 0); }
   h += caixaErro();
   if (temMouse()) h += '<div class="suave dica-arrastar">Dica: arraste os arquivos para cá ou cole um print (Ctrl+V).</div>';
   var sit = S.rascSit.fontes, lanc = S.rascSit.lancadosApp || {};
@@ -656,6 +783,8 @@ function telaEnviar() {
     var feito = st.fase !== 'enviar' && !escolhido;
     var PILULA = { enviar: ['cinza', 'Falta enviar'], revisar: ['amarela', 'Falta revisar'], lancar: ['azul', 'Falta lançar'], concluido: ['verde', 'Concluído'] };
     var pil = escolhido ? ['azul', 'Pronto para ler'] : PILULA[st.fase];
+    var lendoEmail = !lido && ((S.rascSit.email || {}).lendo || []).some(function (l) { return l.fonte === fonte; });
+    if (lendoEmail && !escolhido) pil = ['azul', 'Lendo do e-mail…'];
     var abre = (feito ? '<div class="envio lido fase-' + st.fase + '"' : '<label class="envio"') + ' data-fonte="' + fonte + '"';
     var fecha = feito ? '</div>' : '</label>';
     var hBox = abre + ' style="--cor:' + cor + ';--corTexto:' + corT + '"><span class="ico">' + iconeArquivo(id === 'prints' ? 'foto' : 'doc') + '<small>' + ico + '</small>' +
@@ -663,7 +792,7 @@ function telaEnviar() {
       '<span class="meio"><span class="tit-envio"><b>' + tit + '</b><span class="pilula ' + pil[0] + '">' + pil[1] + '</span></span><small>' + sub + '</small>';
     if (escolhido) hBox += '<span class="arq">' + esc(escolhido) + '</span><small style="color:var(--marca);font-weight:600">' + (lido ? 'vai substituir a leitura salva' : 'pronto para ler') + '</small>';
     else if (!feito) hBox += '<small style="color:var(--marca);font-weight:600">Toque para escolher' + (temMouse() ? ' ou arraste aqui' : '') + '</small>';
-    else hBox += etapasFonte(st, fonte, NOMES);
+    else hBox += (lido && lido.porEmail ? '<small class="por-email">Lido automaticamente do e-mail ' + esc(quandoCurto(lido.quando)) + (st.fase === 'revisar' ? ' · aguardando revisão' : '') + '</small>' : '') + etapasFonte(st, fonte, NOMES);
     if (feito) {
       hBox += '<span class="acoes-envio">' +
         (st.fase === 'revisar' && lido ? '<button class="botao peq" data-a="abrirRevisao">Revisar' + (st.faltam ? ' estes ' + st.faltam : '') + '</button>' : '') +
@@ -676,10 +805,11 @@ function telaEnviar() {
   h += caixa('csv', 'XP', '#FBC105', '#000000', 'XP', 'Fatura XP · família', 'CSV exportado do app XP', e.csv && e.csv.nome, '.csv,text/csv');
   h += caixa('pdf', 'SAN', '#B90020', '#FFFFFF', 'SAN', 'Fatura Santander · Thuany', 'PDF da fatura', e.pdf && e.pdf.nome, 'application/pdf');
   h += linkColeta('SAN');
-  h += caixa('prints', 'DEB', '#B90020', '#FFFFFF', 'DÉB', 'Débitos e Pix · Thuany', 'Prints do extrato · ' + MESES[debMes.mes - 1].toLowerCase(), e.prints.length ? e.prints.length + (e.prints.length > 1 ? ' prints' : ' print') : '', 'image/*', true);
+  h += caixa('prints', 'DEB', '#E8590C', '#FFFFFF', 'DÉB', 'Débitos e Pix · Thuany', 'Prints do extrato · ' + MESES[debMes.mes - 1].toLowerCase(), e.prints.length ? e.prints.length + (e.prints.length > 1 ? ' prints' : ' print') : '', 'image/*', true);
   if (e.maisPrints.length) h += '<div class="aviso">+ ' + e.maisPrints.length + (e.maisPrints.length > 1 ? ' prints novos' : ' print novo') + ' para juntar aos já lidos. <a href="#" data-a="limparArq" data-v="maisPrints">tirar</a></div>';
   h += linkColeta('DEB');
   h += caixa('nu', 'NU', '#693BAA', '#FFFFFF', 'NU', 'Fatura Nubank · Trindade', 'CSV exportado do app Nubank · pessoal', e.nu && e.nu.nome, '.csv,text/csv');
+  h += cartaoFixos(r);
   var escolhidos = (e.csv ? 1 : 0) + (e.pdf ? 1 : 0) + (e.prints.length ? 1 : 0) + (e.nu ? 1 : 0) + (e.maisPrints.length ? 1 : 0);
   if (escolhidos) h += '<button class="botao" data-a="lerFontes">Ler ' + (escolhidos > 1 ? 'os ' + escolhidos + ' arquivos' : 'o arquivo') + '</button>';
   var fontes = ['XP', 'SAN', 'DEB', 'NU'];
@@ -690,8 +820,7 @@ function telaEnviar() {
   else if (aLanc.length) h += '<button class="botao' + sec + '" data-a="lancarDaTela">Lançar · ' + soma(aLanc, 'prontos') + ' itens prontos (' + aLanc.map(function (f) { return NOMES[f]; }).join(', ') + ')</button>';
   else if (fontes.some(function (f) { return sit[f]; })) h += '<button class="botao sec" data-a="abrirRevisao">Ver a revisão</button>';
   if (S.rascSit.salvoEm && fontes.some(function (f) { return sit[f]; })) h += '<span class="suave" style="font-size:12px;text-align:center">Rascunho salvo ' + esc(quandoCurto(S.rascSit.salvoEm)) + '</span>';
-  h += '<div class="card" style="gap:0"><div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Lançamento manual</b><small>Dinheiro, Pix, Santander</small></div><span class="suave">›</span></div>' +
-    '<div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Luz e contas fixas</b><small>Condomínio, internet, gás…</small></div><span class="suave">›</span></div></div>';
+  h += '<div class="card" style="gap:0"><div class="item clicavel" data-a="aba" data-v="manual"><div class="meio"><b>Lançamento manual</b><small>Dinheiro, Pix, Santander</small></div><span class="suave">›</span></div></div>';
   return h;
 }
 // ------------------------------------------------------------------ etapas de cada fonte na tela Enviar: lido → revisão → lançado
@@ -836,6 +965,24 @@ function receberArquivos(tipo, arqs, denovo, el) {
 function temMouse() { return !!(window.matchMedia && matchMedia('(pointer: fine)').matches); }
 function ehCSVNubank(t) { var c = String(t).replace(/^﻿/, '').split(/\r?\n/)[0].toLowerCase(); return /\btitle\b/.test(c) && /\bamount\b/.test(c); }
 /** Arquivos soltos na tela Enviar: no cartão vão para ele; fora, o app descobre pelo tipo (PDF = Santander, imagem = prints, CSV = XP ou Nubank). */
+/** Arquivos que chegaram pelo "Compartilhar" do Android (guardados pelo sw.js). Vão para a tela Enviar como se fossem arrastados. */
+function pegarCompartilhados() {
+  if (!/compartilhado=1/.test(location.search) || !window.caches) return;
+  try { history.replaceState(null, '', location.pathname); } catch (e) { }
+  caches.open('orc-compartilhados').then(function (cx) {
+    return cx.keys().then(function (ks) {
+      return Promise.all(ks.map(function (k) {
+        return cx.match(k).then(function (r) { return r.blob().then(function (b) {
+          cx.delete(k);
+          return new File([b], decodeURIComponent(r.headers.get('X-Nome') || 'arquivo'), { type: r.headers.get('Content-Type') || b.type });
+        }); });
+      }));
+    });
+  }).then(function (arqs) {
+    if (!arqs.length) { toast('Não chegou nenhum arquivo. Tente compartilhar de novo.'); return; }
+    S.compartilhados = arqs; S.aba = 'enviar'; render();
+  }).catch(function () { toast('Não consegui pegar o arquivo compartilhado.'); });
+}
 function soltarArquivos(arqs, fonteAlvo) {
   if (!arqs.length || S.aba !== 'enviar' || S.ocupado || S.coleta || !S.rascSit) return;
   var sit = S.rascSit.fontes || {};
@@ -1084,7 +1231,7 @@ function resultadoLeitura() {
     (L.SAN.tabela || []).map(function (l) { var pag = l.secao === 'PAGAMENTOS_E_CREDITOS'; return { data: l.data, desc: (l.cartao ? '[' + l.cartao + '] ' : '') + l.descricao, parcela: l.parcela, valor: l.valor, fora: pag, motivo: pag ? 'pagamento/crédito' : '' }; }));
   if (L.DEB) h += tabela('DEB', 'Extrato · ' + esc(L.DEB.arquivo || ''), 'lido ' + esc(quandoCurto(L.DEB.quando)),
     (L.DEB.tabela || []).map(function (l) { return { data: l.data, desc: l.tipo + (l.descricao ? ' · ' + l.descricao : '') + ' (print ' + l.imagem + ')', parcela: '', valor: l.valor,
-      fora: l.entrada || !!l.emenda, emenda: !!l.emenda, motivo: l.emenda ? 'repete o fim do print ' + l.emenda + ' (emenda)' : l.entrada ? 'entrada' : '' }; }));
+      fora: l.entrada || !!l.emenda || !!l.motivo, emenda: !!l.emenda, motivo: l.emenda ? 'repete o fim do print ' + l.emenda + ' (emenda)' : (l.motivo || (l.entrada ? 'entrada' : '')) }; }));
   if (L.NU) h += tabela('NU', 'Fatura Nubank · ' + esc(L.NU.arquivo || ''), 'lido ' + esc(quandoCurto(L.NU.quando)),
     L.NU.linhas.map(function (l) { return { data: l.data, desc: l.descricao, parcela: l.parcela === '-' ? '' : l.parcela, valor: l.valor, fora: !(l.valor > 0), motivo: l.valor > 0 ? '' : 'pagamento/estorno' }; }));
   return h + '</div>';
@@ -1270,10 +1417,10 @@ function aplicarParcela(i) {
   } else { i.parcela = sp.lida; if (i.situacao === 'prevista') i.situacao = 'nova'; }
 }
 function revThuany(i, k) {
-  var info = esc(String(i.data || '').slice(0, 5)) + (i.grupo ? ' · ' + i.grupo.itens.length + ' itens · grupo automático' : '') + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') +
+  var info = esc(String(i.data || '').slice(0, 5)) + (i.trazidoDe ? ' · <b>veio do envio de ' + esc(i.trazidoDe) + '</b>' : '') + (i.grupo ? ' · ' + i.grupo.itens.length + ' itens · grupo automático' : '') + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') +
     (i.sugestaoDe === 'encargo' ? ' · encargo: pessoal da Thuany' : i.sugestaoDe === 'ultima' ? ' · você marcou como ' + esc(i.pessoa) + ' da última vez' :
       i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '');
-  var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' + (!i.pessoa ? ' sem-pessoa' : '') : '') + '"><div class="lin1">' + selo(i.origem) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+  var h = '<div class="rev-item' + (thPendente(i) ? ' pendente' + (!i.pessoa ? ' sem-pessoa' : '') : '') + '"><div class="lin1">' + seloItem(i) + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
     alertaParcela(i, k) +
     '<input class="nome-amigavel" data-c="revThNome" data-v="' + k + '" value="' + esc(i.nome || '') + '" placeholder="Nome amigável (vazio = como veio na fatura)" aria-label="Nome amigável">' +
     (i.nomeSugerido && i.nome ? '<div class="info">nome amigável lembrado de outra fatura</div>' : '') +
@@ -1397,6 +1544,63 @@ function telaResultado() {
   return h + '<button class="botao" data-a="verPainelLancado">Ver o painel do mês</button></div>';
 }
 
+/** Topo do Enviar: botão "Checar e-mail" e o que a leitura automática encontrou. */
+function blocoEmail() {
+  var em = S.rascSit.email || {}, lendo = em.lendo || [];
+  var h = '<div class="card email-bloco" style="gap:6px"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px">' +
+    '<div class="meio"><b style="font-size:14px">E-mail</b><small class="suave" style="display:block;font-size:12px">' +
+    (S.checandoEmail ? 'Procurando e-mails…' : em.ultima ? 'Última checagem ' + esc(quandoCurto(em.ultima)) + (em.ligada ? ' · automática ligada' : '') : (em.ligada ? 'leitura automática ligada' : 'leitura automática desligada (Ajustes)')) + '</small></div>' +
+    (S.checandoEmail ? '<div class="roda peq"></div>' : '<button class="botao peq sec" data-a="checarEmail">Checar e-mail</button>') + '</div>';
+  if (S.emailMsg && !S.checandoEmail) h += '<div class="' + (S.emailMsg.erro ? 'erro-box' : 'aviso') + '" style="margin:0">' + S.emailMsg.texto + '</div>';
+  if (lendo.length) h += '<small class="suave">Lendo em segundo plano: ' + lendo.map(function (l) { return esc(NOMES_EMAIL[l.fonte] || l.fonte) + (l.tentativas ? ' (tentativa ' + (l.tentativas + 1) + ')' : ''); }).join(', ') + ' · volte em alguns minutos</small>';
+  return h + '</div>';
+}
+var NOMES_EMAIL = { NU: 'Nubank', XP: 'XP', SAN: 'Santander', DEB: 'prints do extrato', LUZ: 'luz' };
+function textoAchados(res) {
+  var novos = (res.achados || []).filter(function (a) { return a.estado === 'lido' || a.estado === 'fila'; });
+  var outros = (res.achados || []).filter(function (a) { return a.estado === 'jaTinha'; }), erros = (res.achados || []).filter(function (a) { return a.estado === 'erro'; });
+  var mes = function (a) { return a.mes ? ' (' + MES3[a.mes.mes - 1] + '/' + String(a.mes.ano).slice(2) + ')' : ''; };
+  var t = novos.length ? 'Encontrei <b>' + novos.length + (novos.length > 1 ? ' novos' : ' novo') + '</b>: ' + novos.map(function (a) {
+    return esc(NOMES_EMAIL[a.fonte] || a.fonte) + mes(a) + (a.estado === 'fila' ? ' · lendo em segundo plano' : a.fonte === 'LUZ' ? ' · confirme o valor' : ' · lido, falta revisar');
+  }).join('; ') + '.' : 'Nada novo' + (S.rascSit && S.rascSit.email && S.rascSit.email.ultima ? ' desde ' + esc(quandoCurto(S.rascSit.email.ultima).replace(/^em /, '')) : '') + '.';
+  if (outros.length) t += ' ' + outros.length + ' já estava' + (outros.length > 1 ? 'm' : '') + ' no app (não mexi).';
+  if (erros.length) t += ' Não consegui ler: ' + erros.map(function (a) { return esc(NOMES_EMAIL[a.fonte] || a.fonte) + ' — ' + esc(a.detalhe || ''); }).join('; ') + '.';
+  return { texto: t, erro: !novos.length && erros.length > 0 };
+}
+function checarEmail() {
+  if (S.checandoEmail) return;
+  S.checandoEmail = true; S.emailMsg = null; render();
+  api('checarEmail', {}).then(function (res) {
+    S.checandoEmail = false;
+    if (res.ocupado) { S.emailMsg = { texto: esc(res.mensagem) }; render(); return; }
+    S.emailMsg = textoAchados(res);
+    S.rascSit = null; S.fixos = null; limparCachePainel(); render();
+    toast('Checagem do e-mail concluída.');
+  }, function (e) { S.checandoEmail = false; S.emailMsg = { texto: 'Não consegui checar o e-mail: ' + esc(e.message || e), erro: true }; render(); });
+}
+
+/** 5º cartão do Enviar: contas fixas da casa. As fixas entram sozinhas no 1º acesso do mês; aqui só falta a luz. */
+function cartaoFixos(r) {
+  var lanc = S.rascSit.lancadosApp || {}, luz = lanc.LUZ, fix = lanc.FIX;
+  var pil = luz ? ['verde', 'Concluído'] : S.rascSit.luzEmail ? ['amarela', 'Confirmar a luz'] : ['cinza', 'Falta o valor da luz'];
+  var h = '<div class="envio' + (luz ? ' lido fase-concluido' : '') + '" data-fonte="FIX" style="--cor:#0F6E56;--corTexto:#FFFFFF"><span class="ico">' + iconeArquivo('doc') + '<small>CASA</small>' + (luz ? '<i class="ok-ico">✓</i>' : '') + '</span>' +
+    '<span class="meio"><span class="tit-envio"><b>Contas fixas da casa</b><span class="pilula ' + pil[0] + '">' + pil[1] + '</span></span>' +
+    '<small>' + (fix ? 'Condomínio, internet, gás… lançados' + (fix.quando ? ' ' + esc(quandoCurto(fix.quando)) : '') : 'Condomínio, internet, gás… entram sozinhos no 1º acesso do mês') + '</small>';
+  if (luz) h += '<small>Luz: <b>' + brl(luz.valor) + '</b></small>';
+  else if (S.rascSit.luzEmail) h += '<small>Luz lida do e-mail da Light: <b>' + brl(S.rascSit.luzEmail.valor) + '</b> · vence ' + esc(S.rascSit.luzEmail.vencimento) + '</small>' +
+    '<span class="acoes-envio" style="align-items:center"><input id="luzEnvio" inputmode="decimal" value="' + num(S.rascSit.luzEmail.valor, 2) + '" style="max-width:130px"><button class="botao peq" data-a="lancarLuz">Confirmar luz</button></span>';
+  else h += '<span class="acoes-envio" style="align-items:center"><input id="luzEnvio" inputmode="decimal" placeholder="Luz R$ 0,00" style="max-width:130px">' +
+    '<button class="botao peq" data-a="lancarLuz">Lançar luz</button></span>';
+  return h + '<span class="acoes-envio"><button class="botao sec peq" data-a="aba" data-v="manual">Ver contas fixas</button></span></span></div>';
+}
+function lancarLuz() {
+  var r = S.envioRef || S.ref, el = document.getElementById('luzEnvio'), luz = el ? lerValor(el.value) : null;
+  if (!(luz > 0)) { toast('Digite o valor da luz.'); return; }
+  comCarga('Lançando a luz…', api('lancarFixos', { ano: r.ano, mes: r.mes, luz: luz, simular: false })).then(function () {
+    toast('Luz lançada: ' + brl(luz) + '.'); S.fixos = null; S.lanc = null; S.rascSit = null; limparCachePainel(); render();
+  }).catch(function () { });
+}
+
 // ------------------------------------------------------------------ manual
 
 function telaManual() {
@@ -1408,13 +1612,18 @@ function telaManual() {
   h += caixaErro();
   var f = S.fixos, faltam = f.fixos.filter(function (x) { return !x.lancado; });
   h += '<div class="card">' + cab('Casa · contas fixas de ' + MESES[r.mes - 1].toLowerCase(), faltam.length ? faltam.length + ' para lançar' : 'todas lançadas', true) +
-    f.fixos.map(function (x) { return '<div class="linha-valor"><span>' + (x.lancado ? '<span class="ok">✓</span> ' : '') + esc(x.nome) + '</span><span>' + brl(x.valor) + '</span></div>'; }).join('');
+    f.fixos.map(function (x) {
+      if (S.editFixo === x.nome) return '<div class="linha-valor" style="gap:8px"><span>' + esc(x.nome) + ' · só neste mês</span><span style="display:flex;gap:6px"><input id="fixoValor" inputmode="decimal" value="' + num(x.valor, 2) + '" style="max-width:100px">' +
+        '<button class="botao peq" data-a="salvarFixo" data-v="' + esc(x.nome) + '">Salvar</button><button class="botao sec peq" data-a="editarFixo" data-v="">×</button></span></div>';
+      return '<div class="linha-valor"><span>' + (x.lancado ? '<span class="ok">✓</span> ' : '') + esc(x.nome) + (x.lancado && x.valor !== x.padrao ? ' <small class="suave">(padrão ' + brl(x.padrao) + ')</small>' : '') + '</span><span>' + brl(x.valor) +
+        (x.lancado && x.linha ? ' <button class="lapis" data-a="editarFixo" data-v="' + esc(x.nome) + '" aria-label="Mudar o valor só neste mês">✎</button>' : '') + '</span></div>';
+    }).join('');
   if (f.luz.pedir) {
     h += f.luz.lancado != null ? '<div class="linha-valor"><span><span class="ok">✓</span> Luz</span><span>' + brl(f.luz.lancado) + '</span></div>'
       : '<label class="campo">Luz · falta o valor' + (f.luz.media12 ? ' (média 12m ' + brl(f.luz.media12) + ')' : '') + '<input id="luz" inputmode="decimal" placeholder="R$ 0,00"></label>';
   }
-  if (faltam.length || f.luz.lancado == null) h += '<button class="botao" data-a="lancarFixos">Lançar contas fixas</button>';
-  h += '<span class="suave" style="font-size:12px">Valores e lista em Ajustes. Entram nos gastos da família (aba ANO), sem data, como você lançava à mão.</span></div>';
+  if (faltam.length || f.luz.lancado == null) h += '<button class="botao" data-a="lancarFixos">' + (faltam.length ? 'Lançar contas fixas' : 'Lançar luz') + '</button>';
+  h += '<span class="suave" style="font-size:12px">As fixas entram sozinhas no 1º acesso do mês (menos a luz). ✎ muda o valor só neste mês; o padrão fica em Ajustes.</span></div>';
 
   var m = S.manual;
   var chips = function (campo, ops) { return '<div class="chips peq rolar">' + ops.map(function (o) { return '<button class="chip ' + (String(m[campo]) === String(o[0]) ? 'ativo' : '') + '" data-a="manual" data-v="' + campo + ':' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>'; };
@@ -1476,6 +1685,14 @@ function salvarManual() {
     });
   }).catch(function () { });
 }
+function salvarFixo(el) {
+  var r = S.envioRef || S.ref, nome = el.getAttribute('data-v'), x = S.fixos.fixos.filter(function (f) { return f.nome === nome; })[0];
+  var v = lerValor(document.getElementById('fixoValor').value);
+  if (!(v > 0)) { toast('Valor inválido.'); return; }
+  comCarga('Mudando ' + nome + '…', api('editarFixoDoMes', { ano: r.ano, mes: r.mes, linha: x.linha, nome: x.nome, estab: x.estab, valor: v })).then(function () {
+    toast(nome + ': ' + brl(v) + ' em ' + MESES[r.mes - 1].toLowerCase() + '.'); S.editFixo = null; S.fixos = null; S.lanc = null; limparCachePainel(); render();
+  }).catch(function () { });
+}
 function lancarFixos() {
   var r = S.envioRef || S.ref, el = document.getElementById('luz'), luz = el ? lerValor(el.value) : null;
   if (el && el.value && !(luz > 0)) { toast('Valor da luz inválido.'); return; }
@@ -1495,6 +1712,17 @@ function telaAjustes() {
   var campo = function (chave, val, extra) { return '<input inputmode="decimal" data-c="cfgNum" data-v="' + chave + '" value="' + esc(val) + '"' + (extra || '') + '>'; };
   h += '<div class="card">' + cab('Aparência', 'cada um escolhe no seu aparelho', true) + '<div class="chips">' + [['dia', 'Dia'], ['noite', 'Noite'], ['auto', 'Automático']].map(function (t) {
     return '<button class="chip ' + (S.tema === t[0] ? 'ativo' : '') + '" data-a="temaFixo" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div></div>';
+  // leitura automática do Gmail
+  if (!S.emailEstado && !S.falhou.email) carregarUmaVez('email', 'Conferindo a leitura do e-mail…', function () { return api('estadoEmail', {}); }, function (e) { S.emailEstado = e; });
+  var ee = S.emailEstado;
+  h += '<div class="card">' + cab('Leitura automática do e-mail', 'Gmail: Nubank, XP ("xp"), Santander, prints ("extrato") e luz', true) +
+    linha('Leitura automática', ee ? (ee.ultima ? 'última ' + esc(quandoCurto(ee.ultima).replace(/^em /, '')) : 'ainda não rodou') : '…',
+      '<button class="chave ' + (ee && ee.ligada ? 'ligada' : '') + '" data-a="leituraAuto" role="switch" aria-checked="' + !!(ee && ee.ligada) + '"><i></i></button>') +
+    '<span class="suave" style="font-size:12px">Do dia 23 ao fim do mês: a cada 3 horas. Nos outros dias: 1 vez, de manhã. O botão "Checar e-mail" no Enviar lê na hora. Nada é sobrescrito; e-mails lidos ganham o marcador "Orçamento/lido".</span></div>';
+  // categorias pessoais da Thuany
+  h += '<div class="card">' + cab('Categorias pessoais da Thuany', 'ficam no app; a planilha dela não muda', true) +
+    '<div class="chips" style="flex-wrap:wrap;overflow:visible">' + listaCatThu().map(function (n) { return '<span class="chip">' + esc(n) + ' <button class="x-chip" data-a="catThuDel" data-v="' + esc(n) + '" aria-label="Tirar ' + esc(n) + '">×</button></span>'; }).join('') + '</div>' +
+    '<div style="display:flex;gap:8px"><input id="novaCatThu" placeholder="Nova categoria" style="flex:1"><button class="botao peq" data-a="catThuAdd">Adicionar</button></div></div>';
   var chaveMes = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0');
   var invMes = (c.investimentos || {})[chaveMes];
   h += '<div class="card">' + cab('Repasse', 'Thuany → Trindade', true) +
@@ -1576,6 +1804,7 @@ function telaAjustes() {
   return h;
 }
 var salvarCfgTimer = null, cfgPendente = {};
+function listaCatThu() { return (S.config.categoriasThuany || (S.painel && S.painel.pessoalThuany && S.painel.pessoalThuany.categoriasLista) || []).slice(); }
 function salvarCfg(parcial) {
   Object.assign(cfgPendente, parcial); Object.assign(S.config, parcial);
   clearTimeout(salvarCfgTimer);
@@ -1594,6 +1823,19 @@ function fecharFolha() { var f = document.getElementById('fundo'); if (f) f.remo
 // ------------------------------------------------------------------ eventos
 
 var ACOES = {
+  abrirSub: function (el) { var n = el.getAttribute('data-v'); S.abertosSub = S.abertosSub || {}; S.abertosSub[n] = !S.abertosSub[n]; render(); },
+  classThu: function () { S.classThu = true; S.classSel = {}; render(); window.scrollTo(0, 0); },
+  fecharClassThu: function () { S.classThu = false; render(); },
+  salvarClassThu: function () {
+    var pt = S.painel.pessoalThuany, itens = pt.aClassificar.map(function (it) {
+      var k = it.aba + '|' + it.linha, c = S.classSel[k] != null ? S.classSel[k] : it.sugestao;
+      return { aba: it.aba, linha: it.linha, descricao: it.descricao, categoria: c };
+    }).filter(function (it) { return it.categoria; });
+    if (!itens.length) { toast('Escolha ao menos uma categoria.'); return; }
+    comCarga('Salvando ' + itens.length + ' categorias…', api('salvarCatThuany', { itens: itens })).then(function () {
+      S.classThu = false; toast('Categorias salvas.'); trocarMesPainel(S.painel.ref.ano, S.painel.ref.mes);
+    }, function () { render(); });
+  },
   parcelaDecidir: function (el, ev) {
     if (ev) ev.preventDefault();
     var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]], sp = i.parcelaSuspeita;
@@ -1730,6 +1972,20 @@ var ACOES = {
   },
   salvarManual: salvarManual,
   lancarFixos: lancarFixos,
+  lancarLuz: lancarLuz,
+  checarEmail: checarEmail,
+  leituraAuto: function () {
+    var lig = !(S.emailEstado && S.emailEstado.ligada);
+    comCarga(lig ? 'Ligando a leitura automática…' : 'Desligando…', api('configurarLeituraAuto', { ligar: lig })).then(function (e) { S.emailEstado = e; toast(lig ? 'Leitura automática ligada.' : 'Leitura automática desligada.'); render(); }, function () { render(); });
+  },
+  catThuAdd: function () {
+    var el = document.getElementById('novaCatThu'), n = el && el.value.trim(); if (!n) return;
+    var l = listaCatThu(); if (l.some(function (c) { return c.toLowerCase() === n.toLowerCase(); })) { toast('Já existe.'); return; }
+    salvarCfg({ categoriasThuany: l.concat([n]) }); render();
+  },
+  catThuDel: function (el) { var n = el.getAttribute('data-v'); salvarCfg({ categoriasThuany: listaCatThu().filter(function (c) { return c !== n; }) }); render(); },
+  salvarFixo: salvarFixo,
+  editarFixo: function (el) { S.editFixo = el.getAttribute('data-v') || null; render(); },
   editarInvest: function () { S.aba = 'ajustes'; render(); window.scrollTo(0, 0); },
   tirarFixo: function (el) { var l = S.config.fixosCasa.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ fixosCasa: l }); render(); },
   novoFixo: function () {
@@ -1901,6 +2157,7 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
   ids.forEach(function (i) { var e = document.getElementById(i); if (e && vals[i] != null) e.value = vals[i]; });
 }
 var MUDANCAS = {
+  classThuSel: function (el) { S.classSel[el.getAttribute('data-v')] = el.value; },
   mesPainel: function (el) { var p = el.value.split('-'); trocarMesPainel(+p[0], +p[1]); },
   mesLanc: function (el) { var p = el.value.split('-'); S.lanc = null; trocarMesPainel(+p[0], +p[1]); },
   mesEnvio: function (el) { var p = el.value.split('-'); definirMes({ ano: +p[0], mes: +p[1] }); render(); },
