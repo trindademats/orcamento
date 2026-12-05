@@ -159,6 +159,29 @@ if (typeof module !== 'undefined') {
     totalDoRotulo_: totalDoRotulo_, colunaThuany_: colunaThuany_, lerData_: lerData_, dataTexto_: dataTexto_,
     chaveDupXP_: chaveDupXP_, marcarDuplicados_: marcarDuplicados_, valoresProximos_: valoresProximos_, ajustarLinha_: ajustarLinha_ };
 }
+
+/** Chaves estáveis (a aba pessoal recebe linhas novas no topo, então lá a chave não usa o número da linha). */
+function chaveDetPessoal_(data, original, valor, parcela) { return 'P|' + String(data) + '|' + norm_(original) + '|' + Number(valor).toFixed(2) + '|' + String(parcela || '-'); }
+function chaveDetThuany_(aba, linha, desc) { return 'T|' + aba + '|' + linha + '|' + norm_(desc); }
+function chaveDetANO_(ano, linha, estab, valor) { return 'A|' + ano + '|' + linha + '|' + norm_(estab) + '|' + Number(valor).toFixed(2); }
+
+/**
+ * Coluna Pessoa da planilha da Thuany. Nomes antigos: Trindade (= família), Só Trindade (= só dele).
+ * Nomes novos (depois da manutenção "Pessoa na planilha da Thuany"): Família e Trindade (= só dele).
+ * Dentro do app continuam os códigos antigos ('Trindade' = família, 'Só Trindade' = só dele); só a leitura e a gravação traduzem.
+ */
+function novasThu_() { try { return !!lerConfig_().pessoasThuanyNovas; } catch (e) { return false; } }
+function pessoaDaPlanilhaThu_(v, novas) {
+  v = String(v == null ? '' : v).trim(); if (novas == null) novas = novasThu_();
+  if (v === 'Família') return 'Trindade';
+  if (v === 'Trindade') return novas ? SO_TRINDADE : 'Trindade';
+  return v;
+}
+function pessoaNaPlanilhaThu_(cod, novas) {
+  if (novas == null) novas = novasThu_();
+  if (!novas) return cod;
+  return cod === 'Trindade' ? 'Família' : cod === SO_TRINDADE ? 'Trindade' : cod;
+}
 /**
  * Regras.gs — lógica pura de leitura/agrupamento (sem planilha, sem rede). Testável fora do Apps Script.
  */
@@ -448,7 +471,9 @@ function r2_(n) { return Math.round(n * 100) / 100; }
  * reg.pessoal: [{k, data, desc, valor, parcela, categoria, meio, evento, origem}]   (aba Pessoal Trindade; pode faltar)
  * cfg: lerConfig_() + {categoriasFamilia, investimentos:{'2026-12':2000}}
  */
+var TC_INICIO = 0;
 function calcularPainel_(reg, cfg, ano, mes, opcoes) {
+  TC_INICIO = Date.now();
   var etapa = (opcoes && opcoes.etapa) || 'completo';   // 'essencial' = só o que aparece ao abrir
   var K = chaveMes_(ano, mes);
   var fam = {}; (cfg.categoriasFamilia || CATEGORIAS_FAMILIA_PADRAO).forEach(function (c) { fam[norm_(c)] = c; });
@@ -713,8 +738,11 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     soTrindade: lista(reg.thuany.filter(function (t) { return t.pessoa === 'Só Trindade' && t.valores[K] != null; })
       .map(function (t) { return { nome: t.descricao, valor: t.valores[K], origem: 'SAN' }; }))
   };
+  var tc0 = Date.now();
   var pessoalTri = etapa === 'essencial' ? null : calcularPessoalTrindade_(reg, cfg, K, mesesAnt);
+  var tc1 = Date.now();
   var pessoalThu = etapa === 'essencial' ? null : calcularPessoalThuany_(reg, cfg, K, mesesAnt);
+  var tc2 = Date.now();
   var analise = null;
   if (etapa !== 'essencial') {   // gráficos: categoria 8+1+1, comprometido × novo, terminam, ranking
     var gs = function (cat) { return grupoDe_(cat, cfg.grupos); };
@@ -724,12 +752,13 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     analise = { mensal: an.mensal, terminam: an.terminam, liberaNoProximo: an.liberaNoProximo, ranking: an.ranking };
   }
 
+  var tc3 = Date.now();
   if (etapa === 'essencial') {   // primeira resposta: sem compromissos, pessoais e subcategorias (vêm na segunda)
     grupos = grupos.map(function (g) { return { nome: g.nome, valor: g.valor, media: g.media, variacao: g.variacao, porItem: g.porItem, subs: null }; });
     pessoais = null; compromissos = null;
   }
   return {
-    etapa: etapa,
+    etapa: etapa, temposCalc: { pessoalTrindade: tc1 - tc0, pessoalThuany: tc2 - tc1, graficos: tc3 - tc2, familia: tc0 - TC_INICIO },
     ref: { ano: ano, mes: mes, mesNome: MESES[mes - 1] },
     total: total, media12: media12, totalAnoPassado: totalAnoPassado,
     variacaoMedia: media12 ? (total - media12) / media12 : null,
@@ -749,11 +778,12 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
  */
 function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   var ENC = /MULTA|JUROS|\bIOF\b|ENCARGO|REFINANCIAMENTO|TARIFA|ANUIDADE/i;
-  var EV = reg.eventos || {};
+  var EV = reg.eventos || {}, DET = detalhesSeguro_();
   function itensDe(k) {
     var out = [];
     (reg.pessoal || []).forEach(function (r) { if (r.k === k) out.push({ nome: r.desc, valor: r.valor, categoria: r.categoria || 'Sem categoria', evento: r.evento || '',
-      macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha }); });
+      macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha,
+      item: DET[chaveDetPessoal_(r.data, r.original || r.desc, r.valor, r.parcela)] || '' }); });
     reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') { var e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
       out.push({ nome: x.nome || x.estab, valor: x.valor, categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: e.evento || '', macro: e.macro || '',
         origem: origemXP_(x), parcela: x.parcela, data: x.data }); } });
@@ -796,9 +826,10 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   var total = r2_(atual.reduce(function (s, it) { return s + it.valor; }, 0));
   var media = comDados ? r2_(hist.reduce(function (s, h) { return s + h.reduce(function (a, it) { return a + it.valor; }, 0); }, 0) / comDados) : null;
   var kp1 = somarMesChave_(K, 1), f1 = futuras.filter(function (f) { return chaveMes_(f.ano, f.mes) === kp1; })[0];
-  var an = analisarItens_(function (k) { return (porMesP[k] || itensDe(k)).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria, parc: lerParcela_(it.parcela) }; }); }, K,
-    f1 ? f1.itens.map(function (x) { return { nome: x.nome, valor: x.valor, cat: x.categoria || 'Sem categoria' }; }) : []);
-  aplicarSeries_(categorias, an.series, false);
+  var an = analisarItens_(function (k) { return (porMesP[k] || itensDe(k)).map(function (it) { return { nome: it.nome, valor: it.valor, cat: paiDe_(it.categoria), sub: subDe_(it.categoria), parc: lerParcela_(it.parcela) }; }); }, K,
+    f1 ? f1.itens.map(function (x) { var c = x.categoria || 'Sem categoria'; return { nome: x.nome, valor: x.valor, cat: paiDe_(c), sub: subDe_(c) }; }) : []);
+  categorias = agruparSubsPessoais_(categorias);
+  aplicarSeries_(categorias, an.series, true);
   return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias,
     eventos: eventosLista,
     totalEventos: r2_(Object.keys(eventos).reduce(function (s, k) { return s + eventos[k].total; }, 0)), futuras: futuras,
@@ -814,11 +845,11 @@ function painel_(dados) {
   var r = obterRegistros_([ano - 2, ano - 1, ano]);   // 2 anos para trás: média de 12 meses e sazonais
   cfg.categoriasFamilia = r.familia;
   var t1 = Date.now();
-  var p = calcularPainel_(r.reg, cfg, ano, mes, { etapa: dados.etapa || 'completo' });
+  var p = painelDaMemoria_(r.reg, cfg, ano, mes, dados.etapa || 'completo');
   var t2 = Date.now();
   p.situacao = situacaoDoMes_(ano, mes, cfg);
   p.repasseFeito = (cfg.repasses || {})[ano + '-' + (mes < 10 ? '0' : '') + mes] || null;
-  p.tempos = Object.assign({}, r.tempos, { login: TEMPO_LOGIN, config: tCfg, calcular: t2 - t1, situacao: Date.now() - t2, total: Date.now() - t0 });
+  p.tempos = Object.assign({}, r.tempos, { login: TEMPO_LOGIN, config: tCfg, calcular: t2 - t1, calcMemoria: !!p.calcMemoria, partes: p.calcMemoria ? null : p.temposCalc, situacao: Date.now() - t2, total: Date.now() - t0 });
   return p;
 }
 
@@ -972,6 +1003,7 @@ function lerRegistrosThuany_(anos) {
       if (m[2] && proximaExiste) return;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
       colMes[c] = chaveMes_(m[2] ? 2000 + (+m[2]) : a, idx + 1);
     });
+    var NV = novasThu_();
     sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l, i) {
       if (!l[0]) return;
       var valores = {}, tem = false;
@@ -979,7 +1011,7 @@ function lerRegistrosThuany_(anos) {
         var x = l[c] === '' ? NaN : numero_(l[c]);
         if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true; }
       });
-      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: String(l[1]).trim(), categoria: String(l[2]).trim(), valores: valores });
+      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: pessoaDaPlanilhaThu_(l[1], NV), categoria: String(l[2]).trim(), valores: valores });
     });
   });
   return out;
@@ -1007,10 +1039,10 @@ function inicio_(dados, email) {
   var ref = dados && dados.ano ? chaveMes_(Number(dados.ano), Number(dados.mes)) : ultimo;
   var proximo = somarMesChave_(ultimo, 1);
   var t1 = Date.now();
-  var painel = calcularPainel_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes, { etapa: 'essencial' });
+  var painel = painelDaMemoria_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes, 'essencial');
   painel.situacao = situacaoDoMes_(deChave_(ref).ano, deChave_(ref).mes, cfg);
   painel.repasseFeito = (cfg.repasses || {})[deChave_(ref).ano + '-' + (deChave_(ref).mes < 10 ? '0' : '') + deChave_(ref).mes] || null;
-  painel.tempos = Object.assign({}, lido.tempos, { login: TEMPO_LOGIN, calcular: Date.now() - t1, total: Date.now() - t0 });
+  painel.tempos = Object.assign({}, lido.tempos, { login: TEMPO_LOGIN, calcular: Date.now() - t1, calcMemoria: !!painel.calcMemoria, partes: painel.calcMemoria ? null : painel.temposCalc, total: Date.now() - t0 });
   return {
     fixosAuto: fixosAuto,
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
@@ -1093,6 +1125,24 @@ function parcelaDoRotulo_(rotulo, kf, anoAba) {
     if (ini <= kf && n <= tot) return n;
   }
   return null;
+}
+
+/**
+ * O cálculo do painel guardado na memória (6 h), por mês e etapa. A chave leva a versão das planilhas
+ * (toda gravação do app troca) e uma impressão digital dos Ajustes: mudou qualquer coisa, recalcula.
+ * Reabrir um mês já visto (ou que o app buscou antes, em segundo plano) não refaz a conta.
+ */
+function painelDaMemoria_(reg, cfg, ano, mes, etapa) {
+  var chave = null;
+  try {
+    var dig = Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(cfg));
+    chave = 'pnl:' + idsPlanilhas_() + ':' + chaveMes_(ano, mes) + ':' + etapa + ':' + versaoCache_() + ':' + Utilities.base64EncodeWebSafe(dig).slice(0, 12);
+    var g = lerCacheGrande_(chave);
+    if (g) { g.calcMemoria = true; return g; }
+  } catch (e) { chave = null; }
+  var p = calcularPainel_(reg, cfg, ano, mes, { etapa: etapa });
+  if (chave) gravarCacheGrande_(chave, p);
+  return p;
 }
 /**
  * Leitores.gs — leitura do PDF do Santander e dos prints do extrato com o Gemini.
@@ -1557,13 +1607,20 @@ function analisarItens_(itensDe, K, proxItens) {
     .sort(function (a, b) { return b.valor - a.valor; });
 
   // ranking das lojas (12 meses até o mês)
-  var rk = {};
+  // contas fixas (condomínio, luz, escola, plano de saúde) não são "lojas": ficam fora do ranking
+  var fixos = {};
+  try { (lerConfig_().fixosCasa || []).forEach(function (f) { fixos[norm_(f.nome)] = 1; if (f.estab) fixos[norm_(f.estab)] = 1; }); } catch (e) { }
+  fixos[norm_('Luz')] = 1;
+  var rk = {}, seriesParc = {};
   for (var j = 0; j < 12; j++) {
     var kk = somarMesChave_(K, -j), lista = porK[kk] || itensDe(kk) || [];
     lista.forEach(function (it) {
-      var n = nomeLoja_(it.nome); if (!n) return;
+      var n = nomeLoja_(it.nome); if (!n || fixos[norm_(n)] || fixos[norm_(it.nome)]) return;
       var r = rk[n] = rk[n] || { nome: n, total: 0, vezes: 0 };
-      r.total += it.valor; if (!(it.parc && it.parc.atual >= 2)) r.vezes++;
+      r.total += it.valor;
+      // compra parcelada conta 1 vez (mesmo quando a 1ª parcela caiu antes dos 12 meses)
+      if (it.parc && it.parc.total > 1) { var cs = n + '|' + it.parc.total; if (!seriesParc[cs]) { seriesParc[cs] = 1; r.vezes++; } }
+      else r.vezes++;
     });
   }
   var ranking = Object.keys(rk).map(function (n) { rk[n].total = r2_(rk[n].total); return rk[n]; })
@@ -1587,21 +1644,57 @@ function aplicarSeries_(categorias, series, chaveSub) {
   });
 }
 
+/**
+ * Categorias pessoais com subcategoria: "Alimentação fora · iFood" vira a categoria "Alimentação fora" com a subcategoria "iFood".
+ * Entra uma lista plana [{nome, valor, media, itens}] e sai agrupada pelo nome antes do " · ", com subs quando houver.
+ */
+var SEP_SUB = ' · ';
+function paiDe_(nome) { var i = String(nome || '').indexOf(SEP_SUB); return i < 0 ? String(nome || '') : String(nome).slice(0, i); }
+function subDe_(nome) { var i = String(nome || '').indexOf(SEP_SUB); return i < 0 ? '' : String(nome).slice(i + SEP_SUB.length); }
+function agruparSubsPessoais_(lista) {
+  var pais = {}, ordem = [];
+  lista.forEach(function (c) {
+    var pai = paiDe_(c.nome), sub = subDe_(c.nome);
+    var g = pais[pai];
+    if (!g) { g = pais[pai] = { nome: pai, valor: 0, media: null, itens: [], subsMap: {}, temSub: false }; ordem.push(pai); }
+    g.valor += c.valor; if (c.media != null) g.media = (g.media || 0) + c.media;
+    g.itens = g.itens.concat(c.itens || []);
+    if (c.sugerida) g.sugerida = true;
+    if (sub) g.temSub = true;
+    var sk = sub || '(sem subcategoria)';
+    var sb = g.subsMap[sk] = g.subsMap[sk] || { nome: sk, valor: 0, media: null, itens: [] };
+    sb.valor += c.valor; if (c.media != null) sb.media = (sb.media || 0) + c.media; sb.itens = sb.itens.concat(c.itens || []);
+  });
+  return ordem.map(function (n) {
+    var g = pais[n]; g.valor = r2_(g.valor); if (g.media != null) g.media = r2_(g.media);
+    g.itens.sort(function (a, b) { return b.valor - a.valor; });
+    if (g.temSub) g.subs = Object.keys(g.subsMap).map(function (k) { var sb = g.subsMap[k]; sb.valor = r2_(sb.valor); if (sb.media != null) sb.media = r2_(sb.media); sb.itens.sort(function (a, b) { return b.valor - a.valor; }); return sb; })
+      .sort(function (a, b) { return b.valor - a.valor; });
+    delete g.subsMap; delete g.temSub;
+    return g;
+  }).sort(function (a, b) { return b.valor - a.valor; });
+}
+
 // ---------------------------------------------------------------- Pessoal da Thuany
 // As categorias pessoais dela ficam numa aba oculta do app (App_CatThuany), e não na coluna C da planilha dela:
 // essa coluna é uma lista suspensa das categorias da FAMÍLIA, e as somas da planilha dela usam esse campo.
 
 var ABA_CAT_THUANY = 'App_CatThuany';
-var CATS_THUANY_PADRAO = ['Roupas e calçados', 'Bolsas, joias e acessórios', 'Beleza e cuidados', 'Carro', 'Compras', 'Cursos/Livros', 'Café/Lanche',
-  'Eletrônicos', 'Assinaturas e telefone', 'Presentes', 'Taxas', 'Outros'];
+var CATS_THUANY_PADRAO = ['Alimentação fora · iFood', 'Alimentação fora · Restaurante', 'Alimentação fora · Lanche', 'Assinaturas e telefone',
+  'Assinaturas e telefone · Café Trabalho', 'Carro e transporte · Carro', 'Carro e transporte · Uber/99', 'Compras', 'Cuidados pessoais · Beleza',
+  'Cursos/Livros', 'Eletrônicos e celular', 'Lazer', 'Outros', 'Presentes', 'Roupas e acessórios · Roupas e calçados', 'Roupas e acessórios · Bolsas e joias', 'Taxas'];
 var PALAVRAS_THUANY_PADRAO = [
-  ['ALLIANZ|SEGURO|POSTO|GASOLINA|AUTOCENTER|KWID|ESTACION|PEDAGIO|OFICINA|PNEU', 'Carro'],
-  ['VIA MIA|RENNER|C&A|CEA|FARM|NIKE|USAFLEX|SANTA LOLLA|AREZZO|HOPE|LEGBOX|DAFITI|MENINASHOES|SOMOS FILHAS|ADIDAS|RIACHUEL|ZARA|SHOES|CALCAD|FARDA|MACACAO|BARRA SHOP|BAZAR', 'Roupas e calçados'],
-  ['KIPLING|VICTOR HUGO|VIVARA|JOIA|JOI\\b|ZEREZES|OCULOS|RAYBAN|RAY BAN|GOCASE|CONSTANCE|ROMMANEL|PANDORA', 'Bolsas, joias e acessórios'],
-  ['SEPHORA|SALLVE|EPOCA|OLLIE|BOTICARIO|NATURA|COSMET|SALAO|BELEZA|UAU BOX|TAPEBOX|SEROTONINA|ESTETICA', 'Beleza e cuidados'],
+  ['IFOOD|IFD\\*', 'Alimentação fora · iFood'],
+  ['UBER|99APP|99 TAXI|99\\*', 'Carro e transporte · Uber/99'],
+  ['ALLIANZ|SEGURO|POSTO|GASOLINA|AUTOCENTER|KWID|ESTACION|PEDAGIO|OFICINA|PNEU', 'Carro e transporte · Carro'],
+  ['VIA MIA|RENNER|C&A|CEA|FARM|NIKE|USAFLEX|SANTA LOLLA|AREZZO|HOPE|LEGBOX|DAFITI|MENINASHOES|SOMOS FILHAS|ADIDAS|RIACHUEL|ZARA|SHOES|CALCAD|FARDA|MACACAO|BARRA SHOP|BAZAR', 'Roupas e acessórios · Roupas e calçados'],
+  ['KIPLING|VICTOR HUGO|VIVARA|JOIA|JOI\\b|ZEREZES|OCULOS|RAYBAN|RAY BAN|GOCASE|CONSTANCE|ROMMANEL|PANDORA', 'Roupas e acessórios · Bolsas e joias'],
+  ['SEPHORA|SALLVE|EPOCA|OLLIE|BOTICARIO|NATURA|COSMET|SALAO|BELEZA|UAU BOX|TAPEBOX|SEROTONINA|ESTETICA', 'Cuidados pessoais · Beleza'],
   ['HOTMART|KINDLE|BIBLIOTECA|CURSO|LIVR|PURPOSEPAPER|GREENN|EDITORA|UDEMY', 'Cursos/Livros'],
-  ['CHURCHILL|CAFE|CHOCOLATE|TIANGUA|SANTOS DUMONT|BOSSA NOVA|ALINIE|PADARIA|LANCH|RESTAUR', 'Café/Lanche'],
-  ['IPHONE|SAMSUNG|ELETRON|FONE|CELULAR', 'Eletrônicos'],
+  ['CHURCHILL|TIANGUA|SANTOS DUMONT|BOSSA NOVA|RESTAUR|BAR LTDA', 'Alimentação fora · Restaurante'],
+  ['LANCH|PADARIA|SNACK', 'Alimentação fora · Lanche'],
+  ['CAFE|CHOCOLATE|ALINIE', 'Assinaturas e telefone · Café Trabalho'],
+  ['IPHONE|SAMSUNG|ELETRON|FONE|CELULAR', 'Eletrônicos e celular'],
   ['CLARO|VIVO|TIM\\b|SPOTIFY|NETFLIX|ASSINATURA|MELIMAIS', 'Assinaturas e telefone'],
   ['ANUIDADE|IOF|JUROS|MULTA|TARIFA', 'Taxas'],
   ['MERCADOLIVRE|MERCADO LIVRE|MERC LIVRE|TIKTOK|AMAZON|SHOPEE|SHEIN|MAGALU|AMERICANAS', 'Compras']
@@ -1614,9 +1707,11 @@ function abaCatThuany_(criar) {
 }
 /** 'aba|linha' -> { desc, categoria } */
 function lerCatThuany_() {
+  var chave = 'catthu:' + idsPlanilhas_() + ':' + versaoCache_(), g = lerCacheGrande_(chave);   // toda gravação do app troca a versão
+  if (g) return g;
   var sh = abaCatThuany_(false), out = {};
-  if (!sh || sh.getLastRow() < 2) return out;
-  sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (l) { if (l[0] && l[3]) out[l[0] + '|' + l[1]] = { desc: String(l[2]), categoria: String(l[3]) }; });
+  if (sh && sh.getLastRow() >= 2) sh.getRange(2, 1, sh.getLastRow() - 1, 4).getValues().forEach(function (l) { if (l[0] && l[3]) out[l[0] + '|' + l[1]] = { desc: String(l[2]), categoria: String(l[3]) }; });
+  gravarCacheGrande_(chave, out);
   return out;
 }
 /** dados.itens = [{ aba, linha, descricao, categoria }] (categoria vazia = tirar a escolha) */
@@ -1635,10 +1730,13 @@ function salvarCatThuany_(dados, email) {
   return { ok: true, gravados: (dados.itens || []).length };
 }
 
+var RE_PALAVRAS = {};   // expressões já montadas (a mesma palavra é testada em centenas de linhas)
 function sugerirCatThuany_(desc, palavras) {
   var d = String(desc || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
   for (var i = 0; i < palavras.length; i++) {
-    try { if (new RegExp(palavras[i][0], 'i').test(d)) return palavras[i][1]; } catch (e) { }
+    var re = RE_PALAVRAS[palavras[i][0]];
+    if (re === undefined) { try { re = new RegExp(palavras[i][0], 'i'); } catch (e) { re = null; } RE_PALAVRAS[palavras[i][0]] = re; }
+    if (re && re.test(d)) return palavras[i][1];
   }
   return null;
 }
@@ -1653,19 +1751,20 @@ function calcularPessoalThuany_(reg, cfg, K, mesesAnt) {
     var g = sugerirCatThuany_(desc, palavras);
     return { cat: g && cats.indexOf(g) >= 0 ? g : 'Sem categoria', sugerida: !!g };
   }
+  var DET = detalhesSeguro_();
   function itensDe(k) {
     var out = [];
     reg.thuany.forEach(function (t) {
       if (t.pessoa !== 'Meu' || t.valores[k] == null) return;
       var aba = nomesDoAno_(t.ano).abaThuany, c = catDe(aba, t.linha, t.descricao), tot = totalDoRotulo_(t.descricao);
       var at = tot ? parcelaDoRotulo_(t.descricao, +k, t.ano) : null, e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
-      out.push({ nome: t.descricao, valor: t.valores[k], categoria: c.cat, sugerida: c.sugerida, origem: 'SAN', aba: aba, linha: t.linha,
+      out.push({ nome: t.descricao, valor: t.valores[k], categoria: c.cat, sugerida: c.sugerida, origem: 'SAN', aba: aba, linha: t.linha, item: DET[chaveDetThuany_(aba, t.linha, t.descricao)] || '',
         parcela: at ? at + ' de ' + tot : '-', parc: at ? { atual: at, total: tot } : null, evento: e.evento || '' });
     });
     reg.xp.forEach(function (x) {
       if (x.k !== k || norm_(x.categoria) !== 'PESSOAL THUANY') return;
       var aba = nomesDoAno_(deChave_(x.k).ano).abaANO, nome = x.nome || x.estab, c = catDe(aba, x.linha, nome);
-      out.push({ nome: nome, valor: x.valor, categoria: c.cat, sugerida: c.sugerida, origem: origemXP_(x), aba: aba, linha: x.linha,
+      out.push({ nome: nome, valor: x.valor, categoria: c.cat, sugerida: c.sugerida, origem: origemXP_(x), aba: aba, linha: x.linha, item: DET[chaveDetANO_(deChave_(x.k).ano, x.linha, x.estab, x.valor)] || '',
         parcela: x.parcela, parc: lerParcela_(x.parcela), data: x.data, evento: '' });
     });
     return out;
@@ -1686,16 +1785,19 @@ function calcularPessoalThuany_(reg, cfg, K, mesesAnt) {
     if (lista.length) futuras.push({ ano: deChave_(kf).ano, mes: deChave_(kf).mes, total: r2_(lista.reduce(function (s, x) { return s + x.valor; }, 0)), itens: lista });
   }
   var kp1 = somarMesChave_(K, 1);
-  var an = analisarItens_(function (k) { return itensDe(k).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria, parc: it.parc }; }); }, K,
-    itensDe(kp1).map(function (it) { return { nome: it.nome, valor: it.valor, cat: it.categoria }; }));
-  aplicarSeries_(categorias, an.series, false);
+  var an = analisarItens_(function (k) { return itensDe(k).map(function (it) { return { nome: it.nome, valor: it.valor, cat: paiDe_(it.categoria), sub: subDe_(it.categoria), parc: it.parc }; }); }, K,
+    itensDe(kp1).map(function (it) { return { nome: it.nome, valor: it.valor, cat: paiDe_(it.categoria), sub: subDe_(it.categoria) }; }));
+  categorias = agruparSubsPessoais_(categorias);
+  aplicarSeries_(categorias, an.series, true);
   // linhas sem categoria escolhida nos últimos 12 meses (para a tela "Classificar")
-  var vistos = {}, aClassificar = [];
-  [atual].concat(hist).forEach(function (h) {
+  var vistos = {}, aClassificar = [], chaves = [K].concat(mesesAnt);
+  [atual].concat(hist).forEach(function (h, ih) {
+    var km = chaves[ih];
     h.forEach(function (it) {
-      var k = it.aba + '|' + it.linha; if (vistos[k]) { vistos[k].total = r2_(vistos[k].total + it.valor); return; }
+      var k = it.aba + '|' + it.linha;
+      if (vistos[k]) { vistos[k].total = r2_(vistos[k].total + it.valor); if (km < vistos[k].mes) vistos[k].mes = km; return; }
       var s = salvos[k]; if (s && norm_(s.desc) === norm_(it.nome)) return;
-      vistos[k] = { aba: it.aba, linha: it.linha, descricao: it.nome, sugestao: it.categoria === 'Sem categoria' ? '' : it.categoria, total: r2_(it.valor) };
+      vistos[k] = { aba: it.aba, linha: it.linha, descricao: it.nome, loja: nomeLoja_(it.nome), sugestao: it.categoria === 'Sem categoria' ? '' : it.categoria, total: r2_(it.valor), mes: km };
       aClassificar.push(vistos[k]);
     });
   });
@@ -1704,5 +1806,317 @@ function calcularPessoalThuany_(reg, cfg, K, mesesAnt) {
   return { total: total, media: media, mesesNaMedia: comDados, categorias: categorias, futuras: futuras, categoriasLista: cats,
     aClassificar: aClassificar, analise: { mensal: an.mensal, terminam: an.terminam, liberaNoProximo: an.liberaNoProximo, ranking: an.ranking } };
 }
+
+/** Renomeia uma categoria pessoal da Thuany: na lista (Ajustes) e nos gastos dela já classificados (App_CatThuany). */
+function renomearCatThuany_(dados, email) {
+  var de = String(dados.de || '').trim(), para = String(dados.para || '').trim();
+  if (!de || !para) throw erro_('DADOS', 'Faltou o nome.');
+  var cfg = lerConfig_(), lista = (cfg.categoriasThuany || CATS_THUANY_PADRAO).map(function (c) { return c === de ? para : c; });
+  salvarConfig_({ categoriasThuany: lista }, email);
+  var sh = abaCatThuany_(false), trocados = 0;
+  if (sh && sh.getLastRow() > 1) {
+    var rg = sh.getRange(2, 4, sh.getLastRow() - 1, 1), v = rg.getValues();
+    v.forEach(function (l) { if (String(l[0]) === de) { l[0] = para; trocados++; } });
+    if (trocados) rg.setValues(v);
+  }
+  invalidarCache_();
+  return { categorias: lista, trocados: trocados };
+}
+
+/** Os "Itens" (App_Detalhes); fora do Apps Script (testes, demonstração) volta vazio. */
+function detalhesSeguro_() { try { return typeof lerDetalhes_ === 'function' ? lerDetalhes_() : {}; } catch (e) { return {}; } }
+/**
+ * Categorias.gs — categorias pessoais unificadas (Trindade e Thuany com os mesmos nomes) e renomear com prévia.
+ *
+ * Subcategoria pessoal = "Categoria · Sub" (ex.: "Alimentação fora · iFood"). O painel agrupa pelo nome antes do " · ".
+ * Onde ficam os nomes:
+ *  - Trindade: coluna F (Categoria) da aba Pessoal Trindade, lista categoriasPessoais e palavrasPessoais dos Ajustes;
+ *  - Thuany: aba oculta App_CatThuany (coluna D), lista categoriasThuany e palavrasThuany.
+ * A planilha da Thuany não muda com isso.
+ */
+
+// de → para (o que você aprovou no item 14)
+var UNIF_TRINDADE = {
+  'Assinaturas': 'Assinaturas e telefone',
+  'Café/Lanche': 'Compras Café',
+  'Lanches/Refeições': 'Alimentação fora · Lanche', 'Lanches': 'Alimentação fora · Lanche',
+  'Ifood': 'Alimentação fora · iFood', 'iFood': 'Alimentação fora · iFood',
+  'Barbearia': 'Cuidados pessoais · Barbearia', 'Academia': 'Cuidados pessoais · Academia',
+  'Roupas': 'Roupas e acessórios · Roupas e calçados',
+  'Eletrônicos/Celular': 'Eletrônicos e celular',
+  'Carro': 'Carro e transporte · Carro', 'Uber': 'Carro e transporte · Uber/99'
+};
+var UNIF_THUANY = {
+  'Roupas e calçados': 'Roupas e acessórios · Roupas e calçados',
+  'Bolsas, joias e acessórios': 'Roupas e acessórios · Bolsas e joias',
+  'Beleza e cuidados': 'Cuidados pessoais · Beleza',
+  'Carro': 'Carro e transporte · Carro',
+  'Eletrônicos': 'Eletrônicos e celular',
+  'Café/Lanche': 'Assinaturas e telefone · Café Trabalho'
+};
+var LISTA_TRINDADE_UNIF = ['Alimentação fora · iFood', 'Alimentação fora · Restaurante', 'Alimentação fora · Lanche', 'Assinaturas e telefone',
+  'Carro e transporte · Carro', 'Carro e transporte · Uber/99', 'Compras', 'Compras Café', 'Cuidados pessoais · Barbearia', 'Cuidados pessoais · Academia',
+  'Cursos/Livros', 'Eletrônicos e celular', 'Lazer', 'Outros', 'Presentes', 'Roupas e acessórios · Roupas e calçados', 'Taxas'];
+var LISTA_THUANY_UNIF = ['Alimentação fora · iFood', 'Alimentação fora · Restaurante', 'Alimentação fora · Lanche', 'Assinaturas e telefone',
+  'Assinaturas e telefone · Café Trabalho', 'Carro e transporte · Carro', 'Carro e transporte · Uber/99', 'Compras', 'Cuidados pessoais · Beleza',
+  'Cursos/Livros', 'Eletrônicos e celular', 'Lazer', 'Outros', 'Presentes', 'Roupas e acessórios · Roupas e calçados', 'Roupas e acessórios · Bolsas e joias', 'Taxas'];
+
+/** Contagem de linhas por categoria: Trindade (aba pessoal, coluna F) e Thuany (App_CatThuany, coluna D). */
+function contarCategoriasPessoais_() {
+  var tri = {}, thu = {};
+  var sh = abaPessoal_(false);
+  if (sh && sh.getLastRow() > 1) sh.getRange(2, 6, sh.getLastRow() - 1, 1).getValues().forEach(function (l) { var c = String(l[0]).trim(); if (c) tri[c] = (tri[c] || 0) + 1; });
+  var ct = abaCatThuany_(false);
+  if (ct && ct.getLastRow() > 1) ct.getRange(2, 4, ct.getLastRow() - 1, 1).getValues().forEach(function (l) { var c = String(l[0]).trim(); if (c) thu[c] = (thu[c] || 0) + 1; });
+  return { trindade: tri, thuany: thu };
+}
+
+/**
+ * Unificar as categorias pessoais. dados = { simular: true } devolve a prévia (de → para, quantas linhas);
+ * dados = { pular: ['trindade|Carro', ...] } aplica tudo menos o que você desmarcou.
+ */
+function unificarCategorias_(dados, email) {
+  var cfg = lerConfig_(), cont = contarCategoriasPessoais_(), pular = {};
+  (dados.pular || []).forEach(function (k) { pular[k] = 1; });
+  var listaTri = categoriasPessoais_(cfg), listaThu = (cfg.categoriasThuany && cfg.categoriasThuany.length) ? cfg.categoriasThuany : CATS_THUANY_PADRAO;
+  var previa = [];
+  Object.keys(UNIF_TRINDADE).forEach(function (de) {
+    if (listaTri.indexOf(de) < 0 && !cont.trindade[de]) return;
+    previa.push({ quem: 'trindade', de: de, para: UNIF_TRINDADE[de], linhas: cont.trindade[de] || 0 });
+  });
+  Object.keys(UNIF_THUANY).forEach(function (de) {
+    if (listaThu.indexOf(de) < 0 && !cont.thuany[de]) return;
+    previa.push({ quem: 'thuany', de: de, para: UNIF_THUANY[de], linhas: cont.thuany[de] || 0 });
+  });
+  if (dados.simular) return { previa: previa, jaFeito: cfg.categoriasUnificadas || null };
+
+  var mapaTri = {}, mapaThu = {};
+  previa.forEach(function (p) { if (pular[p.quem + '|' + p.de]) return; (p.quem === 'trindade' ? mapaTri : mapaThu)[p.de] = p.para; });
+  var nTri = trocarColuna_(abaPessoal_(false), 6, mapaTri), nThu = trocarColuna_(abaCatThuany_(false), 4, mapaThu);
+  // listas: a lista nova + o que você criou e não está no mapa (fica como está) + o que você mandou pular
+  var junta = function (antiga, nova, mapa) {
+    var out = nova.slice();
+    antiga.forEach(function (c) { var alvo = mapa[c] || c; if (out.indexOf(alvo) < 0 && !(c in mapa && out.indexOf(mapa[c]) >= 0)) out.push(alvo); });
+    return out;
+  };
+  var novo = {
+    categoriasPessoais: junta(listaTri, LISTA_TRINDADE_UNIF, mapaTri),
+    categoriasThuany: junta(listaThu, LISTA_THUANY_UNIF, mapaThu),
+    palavrasPessoais: (cfg.palavrasPessoais || []).map(function (p) { return mapaTri[p.categoria] ? { palavra: p.palavra, categoria: mapaTri[p.categoria] } : p; }),
+    palavrasThuany: (cfg.palavrasThuany || []).map(function (p) { return Array.isArray(p) ? (mapaThu[p[1]] ? [p[0], mapaThu[p[1]]] : p) : (mapaThu[p.categoria] ? { palavra: p.palavra, categoria: mapaThu[p.categoria] } : p); }),
+    categoriasUnificadas: new Date().toISOString()
+  };
+  var c = salvarConfig_(novo, email);
+  invalidarCache_();
+  return { trocadosTrindade: nTri, trocadosThuany: nThu, config: c };
+}
+
+/** Troca nomes numa coluna inteira de uma aba (só as células exatamente iguais a uma chave do mapa). */
+function trocarColuna_(sh, col, mapa, linhas) {
+  if (!sh || sh.getLastRow() < 2 || !Object.keys(mapa).length) return 0;
+  var rg = sh.getRange(2, col, sh.getLastRow() - 1, 1), v = rg.getValues(), n = 0, so = null;
+  if (linhas) { so = {}; linhas.forEach(function (l) { so[Number(l)] = 1; }); }
+  v.forEach(function (l, i) { var c = String(l[0]).trim(); if (mapa[c] && (!so || so[i + 2])) { l[0] = mapa[c]; n++; } });
+  if (n) rg.setValues(v);
+  return n;
+}
+
+/**
+ * Renomear uma categoria pessoal com prévia.
+ * dados = { quem: 'trindade'|'thuany', de, para, simular } → simular devolve as linhas que usam "de";
+ * para aplicar, dados.linhas = números das linhas marcadas (as desmarcadas ficam com o nome antigo).
+ */
+function renomearPessoalComPrevia_(dados, email) {
+  var quem = dados.quem === 'thuany' ? 'thuany' : 'trindade', de = String(dados.de || '').trim(), para = String(dados.para || '').trim();
+  if (!de || !para) throw erro_('DADOS', 'Informe o nome atual e o novo.');
+  var cfg = lerConfig_(), sh = quem === 'trindade' ? abaPessoal_(false) : abaCatThuany_(false), col = quem === 'trindade' ? 6 : 4;
+  var linhas = [];
+  if (sh && sh.getLastRow() > 1) {
+    var v = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(col, 4)).getValues();
+    v.forEach(function (l, i) {
+      if (String(l[col - 1]).trim() !== de) return;
+      linhas.push(quem === 'trindade' ? { linha: i + 2, data: l[0] instanceof Date ? Utilities.formatDate(l[0], 'America/Sao_Paulo', 'dd/MM/yyyy') : String(l[0]), descricao: String(l[2]), valor: Number(l[3]) || 0 }
+        : { linha: i + 2, data: '', descricao: String(l[2]), valor: null, aba: String(l[0]) });
+    });
+  }
+  if (dados.simular) return { linhas: linhas };
+  var mapa = {}; mapa[de] = para;
+  var n = trocarColuna_(sh, col, mapa, dados.linhas || linhas.map(function (l) { return l.linha; }));
+  var novo = {};
+  if (quem === 'trindade') {
+    var l1 = categoriasPessoais_(cfg).slice(), p1 = l1.indexOf(de);
+    if (p1 >= 0) { if (l1.indexOf(para) >= 0) l1.splice(p1, 1); else l1[p1] = para; } else if (l1.indexOf(para) < 0) l1.push(para);
+    novo.categoriasPessoais = l1;
+    novo.palavrasPessoais = (cfg.palavrasPessoais || []).map(function (p) { return p.categoria === de ? { palavra: p.palavra, categoria: para } : p; });
+  } else {
+    var l2 = ((cfg.categoriasThuany && cfg.categoriasThuany.length) ? cfg.categoriasThuany : CATS_THUANY_PADRAO).slice(), p2 = l2.indexOf(de);
+    if (p2 >= 0) { if (l2.indexOf(para) >= 0) l2.splice(p2, 1); else l2[p2] = para; } else if (l2.indexOf(para) < 0) l2.push(para);
+    novo.categoriasThuany = l2;
+  }
+  // as que você desmarcou continuam com o nome antigo: ele volta para a lista para não ficar órfão
+  if (dados.linhas && dados.linhas.length < linhas.length) {
+    var k = quem === 'trindade' ? 'categoriasPessoais' : 'categoriasThuany';
+    if (novo[k].indexOf(de) < 0) novo[k].push(de);
+  }
+  var c = salvarConfig_(novo, email);
+  invalidarCache_();
+  return { trocados: n, config: c };
+}
+/**
+ * Anual.gs — visão do ano (chave Mês | Ano no topo do painel).
+ *
+ * O servidor monta as tabelas por ano e mês; o app faz as contas de cada quadro (comparar com um ano ou com todos,
+ * mesmo período ou ano inteiro, corrigir pela inflação), sem precisar voltar ao servidor a cada troca.
+ *
+ * Família = ANO (XP) com categoria da família + linhas "família" da planilha da Thuany. Fora: PAGAMENTO CARTÃO,
+ * PESSOAL e PESSOAL THUANY. Categoria antiga vira a atual (de→para), para os anos se compararem.
+ * Pessoal do Trindade: aba Pessoal Trindade só existe a partir de 2026; antes, só o total "PESSOAL" da ANO.
+ * IPCA (Banco Central, série 433): buscado uma vez e guardado na aba oculta App_IPCA; só busca os meses que faltam.
+ */
+
+var ABA_IPCA = 'App_IPCA';
+/** nomes antigos -> atuais (os que não estão aqui e começam igual a uma categoria atual com "/" também são ligados) */
+var DE_PARA_CATS = { 'SOPHIE - VESTUÁRIO': 'SOPHIE - VESTUÁRIO/BRINQ.', 'PRESENTES': 'PRESENTES/DOAÇÕES' };
+
+function catAtualFamilia_(c, fam) {
+  var n = norm_(c); if (!n) return null;
+  if (fam[n]) return fam[n];
+  if (DE_PARA_CATS[n] && fam[norm_(DE_PARA_CATS[n])]) return fam[norm_(DE_PARA_CATS[n])];
+  var ks = Object.keys(fam);
+  for (var i = 0; i < ks.length; i++) if (ks[i].indexOf(n + '/') === 0 || ks[i].indexOf(n + ' /') === 0) return fam[ks[i]];
+  return null;
+}
+function lojaDe_(s) { return semParcelaNoNome_(String(s || '').replace(/\s*\d{1,2}\s*x\s*\([^)]*\)\s*$/i, '')).trim() || String(s || ''); }
+function soma_(o, k, v) { o[k] = r2_((o[k] || 0) + v); }
+function mat_(o, a, b) { o[a] = o[a] || {}; o[a][b] = o[a][b] || {}; return o[a][b]; }
+
+/** dados = { ano }. Guardado na memória como o painel (toda gravação do app ou mudança nos Ajustes recalcula). */
+function anual_(dados) {
+  var chave = null, cfg0 = lerConfig_();
+  try { chave = 'anual:' + idsPlanilhas_() + ':' + Number(dados.ano) + ':' + versaoCache_() + ':' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(cfg0))).slice(0, 12);
+    var g = lerCacheGrande_(chave); if (g) { g.daMemoria = true; return g; } } catch (e) { chave = null; }
+  var out = calcularAnual_(dados);
+  if (chave) gravarCacheGrande_(chave, out);
+  return out;
+}
+function calcularAnual_(dados) {
+  var t0 = Date.now(), Y = Number(dados.ano), anos = [Y - 2, Y - 1, Y];
+  var cfg = lerConfig_(), r = obterRegistros_(anos), reg = r.reg;
+  var fam = {}; (r.familia || []).forEach(function (c) { if (!/^PAGAMENTO CART|^PESSOAL/.test(norm_(c))) fam[norm_(c)] = c; });
+  var EV = reg.eventos || {};
+  var out = { ano: Y, anos: anos, categorias: Object.keys(fam).map(function (k) { return fam[k]; }),
+    fam: {}, fonte: {}, lojas: {}, pessoal: { Trindade: {}, Thuany: {} }, trindadeXP: {}, eventos: {}, fixos: {}, guardado: {}, repasses: {}, cobertura: {}, proximo: {} };
+  var tem = {};
+  var addFam = function (k, cat, valor, loja, fonte) {
+    var d = deChave_(k); if (anos.indexOf(d.ano) < 0) return;
+    soma_(mat_(out.fam, d.ano, d.mes), cat, valor);
+    soma_(mat_(out.fonte, d.ano, d.mes), fonte, valor);
+    var L = out.lojas[d.ano] = out.lojas[d.ano] || {}, l = L[loja] = L[loja] || { t: 0, c: cat, m: {} };
+    l.t = r2_(l.t + valor); soma_(l.m, d.mes, valor);
+    // mês "com dados" = mês com fatura na ANO (a planilha da Thuany já traz parcelas futuras nas colunas seguintes)
+    if (fonte === 'XP') { tem[d.ano] = tem[d.ano] || {}; tem[d.ano][d.mes] = 1; }
+  };
+  // ANO (XP, manuais, fixos)
+  var fixos = (cfg.fixosCasa || []).map(function (f) { return f.nome; }).concat(['Luz']);
+  var nFix = {}; fixos.forEach(function (n) { nFix[norm_(n)] = n; });
+  reg.xp.forEach(function (x) {
+    var d = deChave_(x.k), cn = norm_(x.categoria);
+    if (cn === 'PESSOAL') { soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Cartão XP', x.valor); return; }
+    if (cn === 'PESSOAL THUANY') { soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), 'Pessoais no XP', x.valor); return; }
+    var cat = catAtualFamilia_(x.categoria, fam); if (!cat || !(x.valor > 0)) return;
+    var nome = x.nome || x.estab, e = EV['XP|' + d.ano + '|' + x.linha];
+    addFam(x.k, cat, x.valor, lojaDe_(nome), 'XP');
+    var fx = nFix[norm_(nome)] || nFix[norm_(x.estab)];
+    if (fx && anos.indexOf(d.ano) >= 0) soma_(mat_(out.fixos, fx, d.ano), d.mes, x.valor);
+    if (e && e.evento && anos.indexOf(d.ano) >= 0) soma_(mat_(out.eventos, d.ano, e.evento), d.mes, x.valor);
+  });
+  // planilha da Thuany
+  var salvos = lerCatThuany_(), catsThu = cfg.categoriasThuany || CATS_THUANY_PADRAO;
+  var palavras = (cfg.palavrasThuany || []).map(function (p) { return [p.palavra, p.categoria]; }).concat(PALAVRAS_THUANY_PADRAO);
+  reg.thuany.forEach(function (t) {
+    Object.keys(t.valores).forEach(function (kk) {
+      var k = +kk, v = t.valores[kk], d = deChave_(k); if (!(v > 0)) return;
+      if (t.pessoa === 'Trindade') {
+        if (d.ano > Y) { if (d.ano === Y + 1 && t.ano === Y) soma_(out.proximo, d.mes, v); return; }   // Thuany: colunas JAN/FEV do ano seguinte na tabela deste ano
+        var cat = catAtualFamilia_(t.categoria, fam) || 'SEM CATEGORIA';
+        addFam(k, cat, v, lojaDe_(t.descricao), 'SAN');
+        var e = EV['THUANY|' + t.ano + '|' + t.linha];
+        if (e && e.evento && anos.indexOf(d.ano) >= 0) soma_(mat_(out.eventos, d.ano, e.evento), d.mes, v);
+      } else if (t.pessoa === 'Meu' && anos.indexOf(d.ano) >= 0) {
+        var aba = nomesDoAno_(t.ano).abaThuany, s = salvos[aba + '|' + t.linha], c;
+        if (s && norm_(s.desc) === norm_(t.descricao)) c = s.categoria;
+        else { var g = sugerirCatThuany_(t.descricao, palavras); c = g && catsThu.indexOf(g) >= 0 ? g : 'Sem categoria'; }
+        soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), paiDe_(c), v);
+      } else if (t.pessoa === SO_TRINDADE && anos.indexOf(d.ano) >= 0) soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Pago pela Thuany', v);
+    });
+  });
+  // pessoal do Trindade (aba Pessoal Trindade)
+  (reg.pessoal || []).forEach(function (p) {
+    var d = deChave_(p.k); if (anos.indexOf(d.ano) < 0) return;
+    soma_(mat_(out.pessoal.Trindade, d.ano, d.mes), paiDe_(p.categoria || 'Sem categoria'), p.valor);
+    if (p.evento) soma_(mat_(out.eventos, d.ano, p.evento), d.mes, p.valor);
+  });
+  // parcelas que continuam no ano seguinte (XP: pela última parcela vista de cada compra)
+  var series = {};
+  reg.xp.forEach(function (x) {
+    var pc = lerParcela_(x.parcela), cat = catAtualFamilia_(x.categoria, fam); if (!pc || !cat) return;
+    var ch = norm_(x.nome || x.estab) + '|' + pc.total + '|' + Number(x.valor).toFixed(2);
+    var s = series[ch]; if (!s || x.k > s.k) series[ch] = { k: x.k, atual: pc.atual, total: pc.total, valor: x.valor, nome: x.nome || x.estab };
+  });
+  out.parcelas = [];
+  Object.keys(series).forEach(function (ch) {
+    var s = series[ch], resta = s.total - s.atual, noProx = 0;
+    for (var i = 1; i <= resta; i++) { var k = somarMesChave_(s.k, i), d = deChave_(k); if (d.ano === Y + 1) { soma_(out.proximo, d.mes, s.valor); noProx++; } }
+    if (noProx) out.parcelas.push({ nome: s.nome, valor: s.valor, meses: noProx, total: r2_(s.valor * noProx), ate: deChave_(somarMesChave_(s.k, resta)) });
+  });
+  out.parcelas.sort(function (a, b) { return b.total - a.total; });
+  out.parcelas = out.parcelas.slice(0, 15);
+  // guardado e repasses (Ajustes)
+  var desde = String(cfg.guardadoDesde || '2026-12').split('-'), kd = chaveMes_(+desde[0], +desde[1]), invs = cfg.investimentos || {};
+  anos.forEach(function (a) {
+    for (var m = 1; m <= 12; m++) {
+      var ch = a + '-' + (m < 10 ? '0' : '') + m, k = chaveMes_(a, m);
+      if (k >= kd && tem[a] && tem[a][m]) mat_(out.guardado, a, 'm')[m] = invs[ch] != null ? Number(invs[ch]) : (cfg.investimentoPadrao || 0);
+      var rp = (cfg.repasses || {})[ch]; if (rp && rp.valor != null) mat_(out.repasses, a, 'm')[m] = Number(rp.valor);
+    }
+  });
+  // cobertura: meses com dados de cada ano (2024 começa em maio)
+  anos.forEach(function (a) { out.cobertura[a] = Object.keys(tem[a] || {}).map(Number).sort(function (x, y) { return x - y; }); });
+  // lojas: só as 400 maiores de cada ano (o resto entra no total, mas não no "onde mais gastou")
+  anos.forEach(function (a) {
+    var L = out.lojas[a] || {}, ks = Object.keys(L).sort(function (x, y) { return L[y].t - L[x].t; });
+    var curto = {}; ks.slice(0, 400).forEach(function (k) { curto[k] = L[k]; }); out.lojas[a] = curto;
+  });
+  try { out.ipca = ipcaGuardado_(anos[0]); } catch (e) { out.ipca = {}; out.ipcaErro = String(e.message || e); }
+  out.tempo = Date.now() - t0;
+  return out;
+}
+
+/** {'2025-01': 0.16, ...}. Lê da aba App_IPCA; busca no Banco Central só os meses que faltam (no máximo uma vez por dia). */
+function ipcaGuardado_(anoIni) {
+  var ss = planilhaOrcamento_(), sh = ss.getSheetByName(ABA_IPCA), out = {};
+  if (!sh) { sh = ss.insertSheet(ABA_IPCA); sh.getRange(1, 1, 1, 2).setValues([['Mês', 'IPCA % no mês (BCB série 433)']]); sh.setFrozenRows(1); sh.hideSheet(); }
+  if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 2).getDisplayValues().forEach(function (l) { if (l[0]) out[String(l[0])] = Number(String(l[1]).replace(',', '.')); });
+  var hoje = new Date(), ultimoEsperado = somarMesChave_(chaveMes_(hoje.getFullYear(), hoje.getMonth() + 1), -1);   // o IPCA de um mês sai no mês seguinte
+  var chaveEsp = deChave_(ultimoEsperado), esp = chaveEsp.ano + '-' + (chaveEsp.mes < 10 ? '0' : '') + chaveEsp.mes;
+  var c = CacheService.getScriptCache(), jaTentou = c.get('ipcaTentou');
+  if (!out[esp] && !jaTentou) {
+    c.put('ipcaTentou', '1', 21600);
+    var ks = Object.keys(out).sort(), ini = ks.length ? ks[ks.length - 1].split('-') : [String(anoIni), '01'];
+    var di = '01/' + ini[1] + '/' + ini[0];
+    var url = 'https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json&dataInicial=' + di;
+    var resp = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+    if (resp.getResponseCode() === 200) {
+      var novos = [];
+      JSON.parse(resp.getContentText()).forEach(function (x) {
+        var p = String(x.data).split('/'), ch = p[2] + '-' + p[1];
+        if (out[ch] == null) { out[ch] = Number(x.valor); novos.push([ch, Number(x.valor)]); }
+      });
+      if (novos.length) { sh.getRange(sh.getLastRow() + 1, 1, novos.length, 2).setNumberFormat('@').setValues(novos.map(function (n) { return [n[0], String(n[1])]; })); }
+    }
+  }
+  return out;
+}
 function nomesDoAno_(a) { return { abaANO: "ANO" + String(a).slice(2), abaThuany: "Lançamentos" + String(a).slice(2) }; }
+function lerConfig_() { return window.MOCK_CFG || {}; }
 function lerCatThuany_() { return (typeof MOCK_CAT_THU !== "undefined" && MOCK_CAT_THU) || {}; }
