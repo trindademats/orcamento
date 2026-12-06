@@ -2,7 +2,7 @@
  * Serve só para o celular reconhecer o site como APLICATIVO (tela cheia, ícone próprio).
  * NÃO guarda dados nem telas antigas: tudo vem sempre da internet (você pediu para nunca ver número desatualizado).
  * Sem internet, mostra só um aviso. */
-var VERSAO = 'orc-0.6.0';
+var VERSAO = 'orc-0.6.1';
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (e) {
   e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CAIXA; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); }));

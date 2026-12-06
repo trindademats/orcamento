@@ -844,10 +844,12 @@ function telaLancamentos() {
     itens.forEach(function (i) { if (parcelaReal(i.parcela)) { soltos.push(i); return; }
       var k = i.destino + '|' + norm(semParcelaUnica(i.descricao)) + '|' + i.pessoa; (porLoja[k] = porLoja[k] || []).push(i); });
     var final = soltos.slice();
+    S.gruposTela = {};
     Object.keys(porLoja).forEach(function (k) { var l = porLoja[k];
       if (l.length < 2) { final.push(l[0]); return; }
+      S.gruposTela['G|' + k] = l;
       l.sort(function (a, b) { return chaveDataLanc(a) - chaveDataLanc(b); });
-      final.push({ grupoTela: true, id: 'G|' + k, itens: l, destino: l[0].destino, descricao: l[0].descricao, categoria: l[0].categoria, pessoa: l[0].pessoa, origem: l[0].origem,
+      final.push({ grupoTela: true, id: 'G|' + k, itens: l, destino: l[0].destino, descricao: l[0].descricao, categoria: l[0].categoria, catPessoal: l[0].catPessoal, pessoa: l[0].pessoa, origem: l[0].origem,
         valor: l.reduce(function (s, x) { return s + x.valor; }, 0) }); });
     itens = final;
   }
@@ -879,13 +881,14 @@ function chaveDataLanc(i) { var d = i.data || ((i.subitens || [])[0] || {}).data
 function grupoLanc(g) {
   S.lancGrAb = S.lancGrAb || {}; var ab = !!S.lancGrAb[g.id];
   return '<div class="item-bloco"><div class="item clicavel" data-a="abrirGrupoLanc" data-v="' + esc(g.id) + '">' + seloItem(g) + '<div class="meio"><b>' + (ab ? '▾ ' : '▸ ') + esc(semParcelaUnica(g.descricao)) + '</b>' +
-    '<small>' + g.itens.length + ' compras · ' + esc(rotuloCat(g.categoria) || 'sem categoria') + ' · ' + esc(g.pessoa) + '</small></div><span class="valor">' + brl(g.valor) + '</span></div>' +
-    (ab ? '<div class="grupo-tela">' + g.itens.map(function (i) { return itemLanc(i, true); }).join('') + '</div>' : '') + '</div>';
+    '<small>' + g.itens.length + ' compras · ' + esc(g.catPessoal || rotuloCat(g.categoria) || 'sem categoria') + ' · ' + esc(g.pessoa) + '</small></div><span class="valor">' + brl(g.valor) + '</span></div>' +
+    (ab ? '<div class="grupo-tela"><button class="botao sec peq" style="margin:2px 0 6px" data-a="editarGrupoLanc" data-v="' + esc(g.id) + '">✎ Editar as ' + g.itens.length + ' compras</button>' +
+      g.itens.map(function (i) { return itemLanc(i, true); }).join('') + '</div>' : '') + '</div>';
 }
 function itemLanc(i, noGrupo) {
   var aberto = S.lancAberto === i.id, n = i.subitens && i.subitens.length > 1 ? i.subitens.length : 0;
   var h = '<div class="item-bloco"><div class="item clicavel" data-a="abrirLanc" data-v="' + esc(i.id) + '">' + seloItem(i) + '<div class="meio"><b>' + (n ? (aberto ? '▾ ' : '▸ ') : '') + esc(semParcelaUnica(i.descricao)) + (i.item ? '<span class="it">' + esc(i.item) + '</span>' : '') + '</b>' +
-    '<small>' + (noGrupo && (i.data || (i.subitens || [])[0]) ? esc(String(i.data || i.subitens[0].data).slice(0, 5)) + ' · ' : '') + (n ? n + ' itens · ' : '') + esc(rotuloCat(i.categoria) || 'sem categoria') + ' · ' + esc(i.pessoa) + (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + tagEvento(i) + '</small>';
+    '<small>' + (noGrupo && (i.data || (i.subitens || [])[0]) ? esc(String(i.data || i.subitens[0].data).slice(0, 5)) + ' · ' : '') + (n ? n + ' itens · ' : '') + esc(i.catPessoal || rotuloCat(i.categoria) || 'sem categoria') + ' · ' + esc(i.pessoa) + (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + tagEvento(i) + '</small>';
   h += (i.pendente ? '<span class="tag-pend">alterado · falta salvar</span>' : '') + '</div><span class="valor">' + brl(i.valor) + '</span></div>';
   if (aberto) {
     var aba = i.destino === 'XP' ? 'ANO' + String(S.ref.ano).slice(2) : i.destino === 'PESSOAL' ? 'Pessoal Trindade' : 'Lançamentos' + String(S.ref.ano).slice(2);
@@ -931,6 +934,7 @@ function catDoEditar(e) {
   if (i.destino === 'THUANY') return e.pessoa;                       // Família, Thuany ou Trindade (pago pela Thuany)
   if (e.pessoa === 'Família') return 'Família';
   if (e.pessoa === 'Trindade' && (i.destino === 'PESSOAL' || ORIGEM_MOVEIS(origem))) return 'Trindade';
+  if (e.pessoa === 'Thuany' && i.destino === 'XP') return 'Thuany';   // a coluna fica PESSOAL THUANY; a categoria pessoal é guardada à parte
   return null;                                                        // XP pessoal: vai como PESSOAL / PESSOAL THUANY, sem categoria
 }
 /** "destino|ano|linha|anoRef|mesRef" de um gasto do painel ou de um evento. */
@@ -952,7 +956,7 @@ function chaveEd(i) { return i.destino + '|' + (i.ano || (S.ref || {}).ano || ''
 function iniciarEditar(i, ref) {
   var p = pendenteDe(i);
   if (p) { S.ed = Object.assign({}, p.e, { i: p.i, ref: p.ref }); desenharEditar(); return; }
-  var pes = pessoaDoItem(i), cat = i.categoria && !/^PESSOAL|^Sem categoria|^Pago pela|^Cartão XP/i.test(String(i.categoria)) ? String(i.categoria) : '';
+  var pes = pessoaDoItem(i), cat = i.catPessoal ? String(i.catPessoal) : i.categoria && !/^PESSOAL|^Sem categoria|^Pago pela|^Cartão XP/i.test(String(i.categoria)) ? String(i.categoria) : '';
   S.ed = { i: i, ref: ref, nome: i.descricao, nome0: i.descricao, item: i.item || '', item0: i.item || '', pessoa: pes, pessoa0: pes, cat: cat, cat0: cat,
     ev: i.evento || '', ev0: i.evento || '', ma: i.macro || '', ma0: i.macro || '', valor: String(i.valor).replace('.', ','), valor0: String(i.valor).replace('.', ','), alcance: 'uma' };
   desenharEditar();
@@ -973,20 +977,22 @@ function lerEditar() {
 function desenharEditar() {
   var e = S.ed, i = e.i, op = i.destino === 'THUANY' ? ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'] : ['Família', 'Trindade', 'Thuany'];
   var qc = catDoEditar(e), xp = i.destino === 'XP', loja = semParcelaUnica(i.descricao);
-  var h = '<h3>Editar · ' + esc(loja) + '</h3><span class="suave" style="font-size:13px">' + (i.data ? esc(i.data) : 'sem data') + (parcelaReal(i.parcela) ? ' · parcela ' + esc(i.parcela) : '') + '</span>' +
-    (xp ? '<span class="campo-rot">Nome, categoria e de quem é valem para</span><div class="chips">' +
+  var h = '<h3>Editar · ' + esc(loja) + '</h3><span class="suave" style="font-size:13px">' + (e.grupo ? e.grupo + ' compras neste mês' : (i.data ? esc(i.data) : 'sem data') + (parcelaReal(i.parcela) ? ' · parcela ' + esc(i.parcela) : '')) + '</span>' +
+    (!e.grupo && (i.destino === 'XP' || i.destino === 'THUANY' || i.destino === 'PESSOAL') ? '<span class="campo-rot">Nome, categoria e de quem é valem para</span><div class="chips">' +
       '<button class="chip ' + (e.alcance === 'uma' ? 'ativo' : '') + '" data-a="edAlcance" data-v="uma">Só esta compra</button>' +
       '<button class="chip ' + (e.alcance === 'todas' ? 'ativo' : '') + '" data-a="edAlcance" data-v="todas">Todas desta loja</button></div>' : '') +
-    '<div class="duas"><label class="campo">Nome<input id="ed-nome" value="' + esc(e.nome) + '"></label>' +
-    '<label class="campo">Valor (R$)<input id="ed-valor" inputmode="decimal" value="' + esc(e.valor) + '"></label></div>' +
-    (i.chaveDet ? '<label class="campo">Item (o que foi comprado)<input id="ed-item" maxlength="60" placeholder="ex.: Geladeira, Tênis de corrida" value="' + esc(e.item) + '"></label>' : '') +
+    (e.grupo ? '<label class="campo">Nome<input id="ed-nome" value="' + esc(e.nome) + '"></label>'   // valor e item são de cada compra: ficam no editor de cada uma
+      : '<div class="duas"><label class="campo">Nome<input id="ed-nome" value="' + esc(e.nome) + '"></label>' +
+      '<label class="campo">Valor (R$)<input id="ed-valor" inputmode="decimal" value="' + esc(e.valor) + '"></label></div>') +
+    (i.chaveDet && !e.grupo ? '<label class="campo">Item (o que foi comprado)<input id="ed-item" maxlength="60" placeholder="ex.: Geladeira, Tênis de corrida" value="' + esc(e.item) + '"></label>' : '') +
     '<span class="campo-rot">De quem é</span><div class="chips rolar">' + op.map(function (p) { return '<button class="chip ' + (p === e.pessoa ? 'ativo' : '') + '" data-a="edPessoa" data-v="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
     (qc ? '<label class="campo">' + { 'Família': 'Categoria da família', Thuany: 'Categoria pessoal · Thuany', Trindade: 'Categoria pessoal · Trindade' }[qc] + '<select id="ed-cat">' + opcoesCatDe(qc, e.cat) + '</select></label>' : '') +
-    (temEventos() ? '<div class="duas"><label class="campo">Evento<select id="ed-ev" data-c="edEv">' + opcoesEventos(e.ev, 'Sem evento') + '</select></label>' +
+    (temEventos() && !e.grupo ? '<div class="duas"><label class="campo">Evento<select id="ed-ev" data-c="edEv">' + opcoesEventos(e.ev, 'Sem evento') + '</select></label>' +
       (e.ev ? '<label class="campo">Categoria macro da viagem<select id="ed-ma"><option value="">Sem categoria macro</option>' + opcoesMacros(e.ma) + '</select></label>' : '') + '</div>' : '');
   var av = [];
-  if (xp) av.push(e.alcance === 'uma' ? 'Só esta compra: ela ganha nome e categoria próprios; as outras compras de “' + esc(loja) + '” não mudam.'
-    : 'Todas desta loja: nome, categoria e de quem é mudam em todas as compras de “' + esc(loja) + '”, em qualquer mês.');
+  if (e.alcance === 'uma') av.push('Só esta compra: ' + (xp ? 'ela ganha nome e categoria próprios; ' : '') + 'as outras compras de “' + esc(loja) + '” não mudam.');
+  else av.push('Todas desta loja: ' + (i.destino === 'PESSOAL' ? 'nome e categoria mudam' : 'nome, categoria e de quem é mudam') + ' em todas as compras de “' + esc(loja) + '”' +
+    (i.destino === 'THUANY' ? ' do ano' : ', em qualquer mês') + ', e as próximas faturas já vêm assim.' + (i.destino === 'PESSOAL' && e.pessoa !== e.pessoa0 ? ' De quem é muda só nesta compra.' : ''));
   if (e.pessoa !== e.pessoa0) {
     if (i.destino === 'THUANY') av.push({ 'Família': 'Família entra no rateio; a categoria vai para a planilha da Thuany.', Thuany: 'Gasto da Thuany: informativo, não entra no rateio. A categoria pessoal fica guardada no app (a planilha da Thuany só tem categoria da família).',
       'Mãe Thuany': 'Gasto da mãe da Thuany: informativo, não entra no rateio.', Trindade: 'Gasto só do Trindade que a Thuany pagou: o Trindade devolve o valor inteiro (desconta do repasse).' }[e.pessoa]);
@@ -994,7 +1000,7 @@ function desenharEditar() {
     else if (qc === 'Trindade') av.push('Sai da família (aba ANO) e vai para a aba Pessoal Trindade.');
     else if (i.destino === 'PESSOAL') av.push('Sai da aba Pessoal Trindade e vai para a família (aba ANO).');
   }
-  if (i.chaveDet) av.push('O Item é só deste gasto e fica guardado no app; a planilha não muda.');
+  if (i.chaveDet && !e.grupo) av.push('O Item é só deste gasto e fica guardado no app; a planilha não muda.');
   folha(h + (av.length ? '<span class="suave" style="font-size:12px;line-height:1.45">' + av.join(' ') + '</span>' : '') +
     '<button class="botao" data-a="salvarTudo">Guardar mudança</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>' +
     '<span class="suave" style="font-size:12px;text-align:center">As mudanças ficam guardadas; tudo vai para a planilha em “Salvar tudo”.</span>');
@@ -1014,9 +1020,20 @@ function pendenteDe(i) { var k = chaveEd(i); return (S.pendentes || []).filter(f
 function aplicarPendentesNaLista() {
   if (!S.lanc) return;
   (S.pendentes || []).forEach(function (p) {
-    S.lanc.itens.forEach(function (i) { if (chaveEd(i) !== p.k) return;
-      var e = p.e; i.descricao = e.nome.trim() || i.descricao; i.item = e.item; i.pessoa = e.pessoa; if (e.cat) i.categoria = e.cat; i.evento = e.ev; i.macro = e.ma;
-      var v = numBR(e.valor); if (isFinite(v) && v) i.valor = v; i.pendente = true; });
+    var e = p.e, xpThu = p.i.destino === 'XP' && e.pessoa === 'Thuany';
+    function poeCat(i) { if (!e.cat) return; if (xpThu) i.catPessoal = e.cat; else i.categoria = e.cat; }
+    S.lanc.itens.forEach(function (i) {
+      if (chaveEd(i) === p.k) {
+        i.descricao = e.nome.trim() || i.descricao; i.item = e.item; i.pessoa = e.pessoa; poeCat(i); i.evento = e.ev; i.macro = e.ma;
+        var v = numBR(e.valor); if (isFinite(v) && v) i.valor = v; i.pendente = true; return;
+      }
+      // "Todas desta loja": as outras compras da mesma loja no mês também aparecem já mudadas
+      if (e.alcance === 'todas' && i.destino === p.i.destino && semParcelaUnica(i.original || i.descricao) === semParcelaUnica(p.i.original || p.i.descricao)) {
+        if (e.nome.trim() !== e.nome0) i.descricao = e.nome.trim();
+        if (p.i.destino !== 'PESSOAL') i.pessoa = e.pessoa;
+        if (e.cat !== e.cat0) poeCat(i); i.pendente = true;
+      }
+    });
   });
 }
 function salvarEditar() {
@@ -1036,9 +1053,26 @@ function passosDe(p) {
   // valor e item primeiro (a linha ainda está no lugar); "só esta compra" separa a chave; depois nome; por fim quem/categoria/evento, que podem mover a linha
   if (m.valor) passos.push(function () { return api('mudarValor', { destino: i.destino, ano: ano, mes: mes, linha: i.linha, valor: numBR(e.valor) }); });
   if (m.item) passos.push(function () { return api('salvarItem', { chaveDet: i.chaveDet, item: e.item.trim() }); });
-  if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || m.cat))
+  if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || (m.cat && qc !== 'Thuany')))
     passos.push(function () { return api('separarCompraXP', { ano: ano, linha: i.linha }).then(function (r) { chave = r.chave; }); });
+  var loja = e.alcance === 'todas' && i.destino !== 'XP';
+  if (loja) {   // Nubank e planilha da Thuany: a loja inteira de uma vez
+    var dl = { destino: i.destino, ano: ano, linha: i.linha };
+    if (m.nome) dl.nome = e.nome.trim();
+    if (i.destino === 'THUANY') { if (m.pes) dl.pessoa = e.pessoa; if (m.cat || m.pes) { if (qc === 'Família') dl.categoria = e.cat; else if (qc) dl.catPessoal = e.cat; } }
+    else if (m.cat && !m.pes) dl.categoria = e.cat;
+    if (dl.nome || dl.pessoa || dl.categoria || dl.catPessoal != null) passos.push(function () { return api('editarLoja', dl); });
+    if (i.destino === 'THUANY') { if (m.ev) passos.push(function () { return api('definirEvento', { destino: 'THUANY', ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); }); return passos; }
+    m = Object.assign({}, m, { nome: false, cat: m.pes && m.cat });   // Nubank: de quem é muda só nesta compra (abaixo)
+  }
   if (m.nome) passos.push(function () { var d = { destino: i.destino, ano: ano, linha: i.linha, chave: chave }; if (i.destino === 'XP') d.nome = e.nome.trim(); else d.descricao = e.nome.trim(); return api('editarLancamento', d); });
+  if (i.destino === 'XP' && qc === 'Thuany') {   // gasto da Thuany na XP: PESSOAL THUANY na planilha + categoria pessoal guardada à parte
+    if (m.pes) passos.push(function () { return api('redefinir', { destino: 'XP', ano: ano, linha: i.linha, pessoa: 'Thuany', categoria: '', evento: temEventos() ? e.ev : null, macro: temEventos() ? (e.ev ? e.ma : '') : null, origem: i.origem || '' }); });
+    else if (m.ev) passos.push(function () { return api('definirEvento', { destino: 'XP', ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); });
+    if (m.cat || (m.pes && e.cat)) passos.push(function () { return e.alcance === 'todas' ? api('editarLoja', { destino: 'XP', ano: ano, linha: i.linha, catPessoal: e.cat })
+      : api('editarLancamento', { destino: 'XP', ano: ano, linha: i.linha, catPessoal: e.cat }); });
+    return passos;
+  }
   if (i.destino === 'THUANY') {
     if (m.pes || m.cat) passos.push(function () { var d = { destino: 'THUANY', ano: ano, linha: i.linha, chave: chave }; if (m.pes) d.pessoa = e.pessoa;
       if (qc === 'Família') d.categoria = e.cat; else if (qc) d.catPessoal = e.cat; return api('editarLancamento', d); });
@@ -2547,6 +2581,10 @@ var ACOES = {
     var i = S.evLanc, ev = document.getElementById('el-ev').value, ma = ev ? document.getElementById('el-ma').value : ''; fecharFolha();
     comCarga('Salvando…', api('definirEvento', { destino: i.destino, ano: S.ref.ano, linha: i.linha, evento: ev, macro: ma })).then(function (r) { toast('Feito · ' + r.alcance); S.lanc = null; render(); }, function () { });
   },
+  editarGrupoLanc: function (el) {
+    var l = (S.gruposTela || {})[el.getAttribute('data-v')]; if (!l || !l.length) return;
+    iniciarEditar(l[0], S.ref); S.ed.alcance = 'todas'; S.ed.grupo = l.length; desenharEditar();
+  },
   abrirGrupoLanc: function (el) { var k = el.getAttribute('data-v'); S.lancGrAb = S.lancGrAb || {}; S.lancGrAb[k] = !S.lancGrAb[k]; render(); },
   editarTudo: function () { var i = S.lanc.itens.filter(function (x) { return x.id === S.lancAberto; })[0]; if (i) iniciarEditar(i, S.ref); },
   editarDe: function (el) { var p = el.getAttribute('data-v').split('|'); editarLancamentoEm(p[0], +p[1], +p[2], { ano: +p[3], mes: +p[4] }); },
@@ -2561,7 +2599,8 @@ var ACOES = {
     var txt = String((document.getElementById('ra-padrao') || {}).value || '').trim().replace(/^\*|\*$/g, ''), cEl = document.getElementById('ra-cat');
     var pes = S.raPessoa || (S.raIdx != null ? S.config.regrasAprendidas[S.raIdx].pessoa : 'Família');
     if (txt.length < 3) { toast('Escreva pelo menos 3 letras do nome.'); return; }
-    var nova = { padrao: '*' + txt.toUpperCase() + '*', pessoa: pes, categoria: cEl ? cEl.value : '' };
+    var nova = { padrao: '*' + txt.toUpperCase() + '*', pessoa: pes, categoria: cEl ? cEl.value : '' }, velha = S.raIdx != null ? S.config.regrasAprendidas[S.raIdx] : null;
+    if (velha && velha.nome && pes === velha.pessoa) nova.nome = velha.nome;
     if (pes === 'Família' && !nova.categoria) { toast('Escolha a categoria da família.'); return; }
     var l = (S.config.regrasAprendidas || []).slice(); if (S.raIdx != null) l[S.raIdx] = nova; else l.push(nova);
     fecharFolha(); S.raPessoa = null; S.raTexto = null; salvarCfg({ regrasAprendidas: l }); render();
