@@ -138,7 +138,7 @@ button { font-family: inherit; color: inherit; }
 .item .meio small { font-size: 12px; color: var(--suave); overflow-wrap: anywhere; }
 .item .valor { font-weight: 700; white-space: nowrap; text-align: right; }
 .item.clicavel { cursor: pointer; }
-.selo { font-size: 10px; font-weight: 800; border-radius: 6px; padding: 3px 6px; flex: none; min-width: 34px; text-align: center; letter-spacing: .02em; }
+.selo { display: inline-block; box-sizing: border-box; line-height: 1.25; font-size: 10px; font-weight: 800; border-radius: 6px; padding: 3px 6px; flex: none; min-width: 34px; text-align: center; letter-spacing: .02em; white-space: nowrap; }
 .selo.XP { background: #FBC105; color: #000000; }
 .selo.SAN { background: #B90020; color: #FFFFFF; }
 .selo.NU { background: #693BAA; color: #FFFFFF; }
@@ -250,7 +250,7 @@ select { appearance: auto; }
 .lin-comp > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 .lin-comp b { font-weight: 600; }
 .lin-comp > span:last-child { font-weight: 700; white-space: nowrap; }
-.lin-comp .selo { vertical-align: 1px; }
+.lin-comp .selo { vertical-align: 1px; margin-right: 2px; }
 
 /* revisão: item que ainda precisa de escolha */
 .rev-item.pendente { border: 2px solid var(--alta); border-radius: 12px; padding: 12px; margin: 6px 0; }
@@ -706,3 +706,20 @@ input.sw:checked::after { left: 21px; }
 .tab-lado tfoot th { padding-left: 18px; }
 .tab-lado thead th { text-align: right; }
 .tab-lado thead th:first-child { text-align: left; padding-left: 18px; }
+
+/* nomes nunca cortados com "…": quebram linha */
+.tab-cat .nome, .item .meio b, .pz-n, .rk-nome, .calor-nome, .lado .linha-valor span:first-child {
+  white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+.calor-nome { font-size: 11px; }
+
+.grupo-tela { margin: 0 0 6px 18px; padding-left: 10px; border-left: 2px solid var(--linha); }
+.grupo-tela .item-bloco { border-bottom: 0; }
+
+/* mudanças guardadas: barra fixa Salvar tudo / Descartar */
+.barra-pend { position: fixed; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 40; display: flex; align-items: center; gap: 8px;
+  background: var(--card); border: 1.5px solid var(--marca); border-radius: 14px; padding: 10px 12px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.barra-pend span { flex: 1; font-size: 13.5px; }
+main.com-pend { padding-bottom: 150px; }
+.tag-pend { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 700; color: #854F0B; background: #FAEEDA; border-radius: 6px; padding: 1px 6px; align-self: flex-start; }
+[data-tema="noite"] .tag-pend { color: #FAC775; background: #412402; }
+@media (min-width: 960px) { .barra-pend { left: 232px; right: 24px; bottom: 20px; max-width: 760px; margin: 0 auto; } }

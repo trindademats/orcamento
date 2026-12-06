@@ -54,6 +54,9 @@
   xp.push({ k: 202609, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '1 de 10', categoria: 'COMPRAS' });
   xp.push({ k: 202610, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '2 de 10', categoria: 'COMPRAS' });
   xp.push({ k: 202611, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '3 de 10', categoria: 'COMPRAS' });
+  // mesma loja duas vezes no mês: na planilha são duas linhas, na tela aparecem juntas
+  xp.push({ k: 202611, linha: xp.length + 2, data: '08/11/2026', estab: "HABIB'S", nome: "Habib's", valor: 74.5, parcela: '-', categoria: 'LAZER' });
+  xp.push({ k: 202611, linha: xp.length + 2, data: '22/11/2026', estab: "HABIB'S", nome: "Habib's", valor: 85.9, parcela: '-', categoria: 'LAZER' });
   // demonstração dos alertas: academia com a parcela 2 lançada em outubro e de novo em novembro
   xp.push({ k: 202610, linha: xp.length + 2, data: '10/09/2026', estab: 'ACADEMIA DA VILA', nome: 'Academia da Vila', valor: 89.9, parcela: '2 de 12', categoria: 'SOPHIE - Educação' });
   xp.push({ k: 202611, linha: xp.length + 2, data: '10/09/2026', estab: 'ACADEMIA DA VILA', nome: 'Academia da Vila', valor: 89.9, parcela: '2 de 12', categoria: 'SOPHIE - Educação' });
@@ -83,11 +86,14 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.5.9' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.6.0' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
     if (acao === 'atualizarDados') return demora({ ok: true }, 400);
+    if (acao === 'aquecer') return demora({ ms: 10 }, 100);
+    if (acao === 'separarCompraXP') { var lx = xp.filter(function (x) { return x.linha === d.linha; })[0]; return demora({ chave: lx ? lx.estab + ' · ' + String(lx.data).slice(0, 5) : 'X' }, 300); }
+    if (acao === 'mudarValor') { if (d.destino === 'XP') xp.forEach(function (x) { if (x.linha === d.linha) x.valor = d.valor; }); if (d.destino === 'PESSOAL') pessoal.forEach(function (r) { if (r.linha === d.linha) r.valor = d.valor; }); return demora({ ok: true }, 300); }
     // ---- rascunho, desfazer, repasse, manutenção (modo demonstração)
     if (acao === 'situacaoRascunho') return demora(sitRasc());
     if (acao === 'redefinir') { if (d.chave) rasc.decisoes[d.chave] = Object.assign({}, rasc.decisoes[d.chave] || {}, { pessoa: d.pessoa, categoria: d.categoria, evento: d.evento });
@@ -240,7 +246,7 @@
         var est = [];
         linhas.forEach(function (l) { if (l.valor < 0 && !/pagamento/i.test(l.estabelecimento)) { est.push(l); return; } if (l.valor > 0) comp.push({ origem: 'XP', data: l.data, descricao: l.estabelecimento, valor: l.valor, parcela: l.parcela }); else ign.push({ data: l.data, descricao: l.estabelecimento, valor: l.valor, motivo: 'pagamento/estorno' }); });
         var conhecidos = {}; xp.forEach(function (x) { conhecidos[x.estab] = x; });
-        out.xp = { itens: agrupar_(comp, [], MESES[d.mes - 1], true).map(function (g, i) {
+        out.xp = { itens: agrupar_(comp, [], MESES[d.mes - 1], false).map(function (g, i) {
           var c = conhecidos[norm_(g.descricao)];
           return { id: 'x' + i, data: g.data, estabelecimento: g.descricao, valor: g.valor, parcela: parcelaANO_(g.parcela), conhecido: !!c, nome: c ? c.nome : '', categoria: c ? c.categoria : '', sugestaoDe: null, grupo: g.grupo || null, duplicado: i === 0 };
         }), ignorados: ign, jaExistemNoMes: 0 };
@@ -252,7 +258,7 @@
         out.xp.faturaRepetida = faturaRepetida_(out.xp.itens, d.ano, d.mes, rx);
       }
       if (d.santander || d.extrato) {
-        var its = [].concat(d.santander ? agrupar_(d.santander.itens, cfg.regrasAgrupamento, MESES[d.mes - 1], true) : [], d.extrato ? agrupar_(d.extrato.itens, [], MESES[d.mes - 1], true) : []);
+        var its = [].concat(d.santander ? agrupar_(d.santander.itens, cfg.regrasAgrupamento, MESES[d.mes - 1], false) : [], d.extrato ? agrupar_(d.extrato.itens, [], MESES[d.mes - 1], false) : []);
         out.thuany = { itens: its.map(function (l, i) {
           var s = /^IFOOD/.test(l.descricao) ? { pessoa: 'Família', categoria: 'IFOOD', de: 'IFOOD NOVEMBRO' } : /cosm/i.test(l.descricao) ? { pessoa: 'Thuany', categoria: '', de: 'Loja de cosméticos' } : null;
           return { id: 't' + i, origem: l.origem, data: l.data, descricao: l.descricao, original: l.original || '', valor: l.valor, parcela: l.parcela || '-', grupo: l.grupo || null,

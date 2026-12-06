@@ -867,9 +867,20 @@ function obterRegistros_(anos) {
   var guardado = lerCacheGrande_(chave);
   if (guardado) { tempos.lerMemoria = Date.now() - t; return { reg: guardado.reg, familia: guardado.familia, tempos: tempos }; }
   tempos.cache = false;
-  var reg = { xp: lerRegistrosXP_(anos), thuany: null, pessoal: null };
+  // Anos que o app já não grava (antes do ano de 3 meses atrás) ficam numa memória própria, que só a gravação
+  // naquele ano (ou "Atualizar dados") apaga. Numa abertura sem memória, só os anos vivos são lidos de novo.
+  var fixos = anos.filter(anoFixo_), vivos = anos.filter(function (a) { return !anoFixo_(a); });
+  var reg = { xp: [], thuany: [], pessoal: null }, lidos = [];
+  fixos.forEach(function (a) {
+    var k = 'regAno:' + idsPlanilhas_() + ':' + a + ':' + versaoFixa_(), g = lerCacheGrande_(k);
+    if (!g) { g = { xp: lerRegistrosXP_([a]), thuany: lerRegistrosThuany_([a]) }; gravarCacheGrande_(k, g); lidos.push(a); }
+    reg.xp = reg.xp.concat(g.xp); reg.thuany = reg.thuany.concat(g.thuany);
+  });
+  tempos.anosGuardados = fixos.filter(function (a) { return lidos.indexOf(a) < 0; });
+  t = Date.now();
+  reg.xp = reg.xp.concat(lerRegistrosXP_(vivos));
   tempos.lerXP = Date.now() - t; t = Date.now();
-  reg.thuany = lerRegistrosThuany_(anos);
+  reg.thuany = reg.thuany.concat(lerRegistrosThuany_(vivos));
   tempos.lerThuany = Date.now() - t; t = Date.now();
   reg.pessoal = lerRegistrosPessoal_();
   reg.eventos = lerEventosDaTrilha_();
@@ -879,6 +890,18 @@ function obterRegistros_(anos) {
   tempos.guardarMemoria = Date.now() - t;
   return { reg: reg, familia: familia, tempos: tempos };
 }
+/** Ano que o app já não grava: anterior ao ano de 3 meses atrás (em dez/2026, 2024 e 2025; em jan/2027, até 2025). */
+function anoFixo_(a) { var d = new Date(); d.setMonth(d.getMonth() - 3); return a < d.getFullYear(); }
+function versaoFixa_() {
+  var c = CacheService.getScriptCache(), v = c.get('reg:versaoFixa');
+  if (!v) { v = String(Date.now()); c.put('reg:versaoFixa', v, 21600); }
+  return v;
+}
+/** Deixa a memória pronta (depois de gravar, ou pela tarefa agendada), para a próxima abertura não ler as planilhas. */
+function aquecerMemoria_(dados) {
+  var hoje = new Date(), ano = Number((dados || {}).ano) || hoje.getFullYear();
+  var t = Date.now(); obterRegistros_([ano - 2, ano - 1, ano]); return { ms: Date.now() - t };
+}
 
 /** Trocar a versão invalida toda a memória de uma vez (as chaves antigas expiram sozinhas). */
 function versaoCache_() {
@@ -886,7 +909,10 @@ function versaoCache_() {
   if (!v) { v = String(Date.now()); c.put('reg:versao', v, 21600); }
   return v;
 }
-function invalidarCache_() { try { CacheService.getScriptCache().put('reg:versao', String(Date.now()), 21600); } catch (e) { } }
+function invalidarCache_(ano) {
+  try { var c = CacheService.getScriptCache(); c.put('reg:versao', String(Date.now()), 21600);
+    if (ano === 'tudo' || (ano && anoFixo_(Number(ano)))) c.put('reg:versaoFixa', String(Date.now()), 21600); } catch (e) { }
+}
 
 function gravarCacheGrande_(chave, obj) {
   try {
@@ -977,13 +1003,12 @@ function lerRegistrosXP_(anos) {
   anos.forEach(function (a) {
     var sh = ss.getSheetByName(nomesDoAno_(a).abaANO); if (!sh) return;
     var n = sh.getLastRow() - LINHA_DADOS + 1; if (n < 1) return;
-    var v = sh.getRange(LINHA_DADOS, 3, n, 8).getValues();        // C..J
-    var vis = sh.getRange(LINHA_DADOS, 9, n, 2).getDisplayValues(); // I, J como aparecem
+    var v = sh.getRange(LINHA_DADOS, 3, n, 8).getValues();        // C..J numa leitura só (I e J são texto de PROCV)
     v.forEach(function (l, i) {
       var m = MESES.indexOf(norm_(l[0])); if (m < 0) return;
       var valor = numero_(l[4]); if (!isFinite(valor) || !valor) return;
       out.push({ k: chaveMes_(a, m + 1), linha: LINHA_DADOS + i, data: dataDaCelula_(l[1]), estab: String(l[2]).trim(), valor: valor,
-        parcela: String(l[5] || '-'), nome: String(vis[i][0] || '').trim(), categoria: String(vis[i][1] || '').trim(), portador: String(l[3] || '').trim() });
+        parcela: String(l[5] || '-'), nome: String(l[6] || '').trim(), categoria: String(l[7] || '').trim(), portador: String(l[3] || '').trim() });
     });
   });
   return out;
