@@ -584,7 +584,10 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
   var inicial = r2_((famXP - famSan) / 2 + pessoalThuXP - soTri);
   var chaveInv = ano + '-' + (mes < 10 ? '0' : '') + mes;
   var invs = cfg.investimentos || {};
+  // investimento do casal no mês (soma no guardado); no repasse entra só a parte do Trindade
   var investimento = invs[chaveInv] != null ? invs[chaveInv] : (cfg.investimentoPadrao || 0);
+  var pctTri = cfg.parteTrindadeInvest != null ? Number(cfg.parteTrindadeInvest) : CONFIG_PADRAO.parteTrindadeInvest;
+  var parteTri = r2_(investimento * pctTri / 100);
   // Guardado = valor inicial + o investido em cada mês desde "guardadoDesde" até o mês do painel (padrão quando o mês não foi ajustado)
   var guardado = cfg.guardadoInicial || 0;
   var desde = String(cfg.guardadoDesde || '2026-12').split('-'), kd = chaveMes_(+desde[0], +desde[1]);
@@ -601,6 +604,24 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     serie.push({ ano: deChave_(kk).ano, mes: deChave_(kk).mes,
       total: r2_((porMes[kk] || []).reduce(function (a, it) { return a + it.valor; }, 0)) });
   }
+
+  // ---- onde se come: em casa (iFood + Supermercado) × na rua (Sair pra comer), 12 meses
+  var ondeCome = (function () {
+    var lado = function (cat) { var g = grupoDe_(cat, cfg.grupos); return { lado: g.grupo === 'iFood' || g.grupo === 'Supermercado' ? 'casa' : g.grupo === 'Sair pra comer' ? 'rua' : '', sub: g.grupo === 'iFood' ? 'iFood' : g.sub }; };
+    var meses = [], subs = { casa: {}, rua: {} };
+    for (var j = 11; j >= 0; j--) {
+      var kk = somarMesChave_(K, -j), m = { ano: deChave_(kk).ano, mes: deChave_(kk).mes, casa: 0, rua: 0 };
+      (porMes[kk] || []).forEach(function (it) {
+        var l = lado(it.categoria); if (!l.lado) return;
+        m[l.lado] += it.valor;
+        subs[l.lado][l.sub] = subs[l.lado][l.sub] || 0; if (kk === K) subs[l.lado][l.sub] += it.valor;
+      });
+      m.casa = r2_(m.casa); m.rua = r2_(m.rua); meses.push(m);
+    }
+    var lista = function (o) { return Object.keys(o).map(function (n) { return { nome: n, valor: r2_(o[n]) }; }).sort(function (a, b) { return b.valor - a.valor; }); };
+    var atual = meses[meses.length - 1];
+    return { meses: meses, casa: { total: atual.casa, subs: lista(subs.casa) }, rua: { total: atual.rua, subs: lista(subs.rua) } };
+  })();
 
   // ---- compromissos dos próximos 4 meses
   // A barra mostra só o que já é certo (parcelas + fixos) e o sazonal conhecido; a linha da média de 12 meses
@@ -766,8 +787,8 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     variacaoAnoPassado: totalAnoPassado ? (total - totalAnoPassado) / totalAnoPassado : null,
     grupos: grupos, mudancas: mudancas, serie: serie,
     repasse: { familiaXP: famXP, familiaSantander: famSan, pessoalThuanyXP: pessoalThuXP, soTrindade: soTri, inicial: inicial,
-      investimento: investimento, final: r2_(inicial - investimento) },
-    guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri,
+      investimento: parteTri, investimentoCasal: investimento, parteTrindadePct: pctTri, final: r2_(inicial - parteTri) },
+    ondeCome: ondeCome, guardado: guardado, guardadoNoMes: K >= kd ? r2_(investimento) : 0, compromissos: compromissos, pessoais: pessoais, pessoalTrindade: pessoalTri,
     pessoalThuany: pessoalThu, analise: analise,
     eventos: eventosFamilia, semEventos: etapa === 'essencial' ? null : semEventos
   };

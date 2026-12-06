@@ -340,10 +340,10 @@ function telaPainel() {
   var pv = S.eventosSeparados && p.semEventos ? Object.assign({}, p, p.semEventos) : p;
   var chipsEv = p.semEventos ? '<div class="chips peq"><button class="chip ' + (!S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="0">Mês com os eventos</button><button class="chip ' + (S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="1">Eventos separados</button></div>' : '';
   var an = p.analise;
-  return h + kpis(pv) + chipsEv + alertaParcelasPainel(p) + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
+  return h + kpis(pv) + ondeSeCome(p) + chipsEv + alertaParcelasPainel(p) + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
     pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase()) +
-    cardEventos(p.eventos, 'fam') + cardRanking(an, 'família · últimos 12 meses') + '</div><div>' + repasse(p) +
-    (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + '</div></div>';
+    cardEventos(p.eventos, 'fam') + cardRanking(an, 'família · últimos 12 meses') + '</div><div>' +
+    (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + repasse(p) + '</div></div>';
 }
 
 /** Parcelas com problema neste mês (repetida, faltando, fora de ordem, parou). Some quando não há nada. */
@@ -377,24 +377,43 @@ function situacaoArquivos(p) {
 }
 
 function kpis(p) {
-  var r = p.repasse, ap = somarMes(p.ref, -12);
-  var maior = Math.max.apply(null, p.serie.map(function (s) { return s.total; }).concat([1]));
-  var barras = p.serie.map(function (s, i) {
-    var atual = i === p.serie.length - 1;
-    return '<div class="' + (atual ? 'atual' : '') + '"><span>' + num(s.total / 1000, 1) + '</span><i style="height:' + Math.max(3, Math.round(s.total / maior * 52)) + 'px"></i><span>' + MES3[s.mes - 1].charAt(0).toUpperCase() + '</span></div>';
-  }).join('');
-  var invMes = r.investimento, sf = sentido(r.final), si = sentido(r.inicial), aberto = mesAberto(p);
+  var ap = somarMes(p.ref, -12), aberto = mesAberto(p);
+  // série: os 6 meses + o mês que vem (só parcelas que já caem) + a linha da média de 12 meses, como nas categorias
+  var men = p.analise && p.analise.mensal, ult = men && men.length ? men[men.length - 1] : null;
+  var prox = ult && ult.futuro ? ult.total : null;
   return '<div class="kpis">' +
-    '<div class="kpi"><span class="rot"><span>Repasse do mês</span><span class="' + sf.classe + '"' + (sf.forte ? ' style="font-weight:800"' : '') + '>' + sf.rotulo + '</span></span>' +
-      '<span class="num ' + (sf.classe || 'marca') + '">' + brl(Math.abs(r.final)) + '</span>' +
-      '<span class="det">Repasse inicial <b class="v ' + si.classe + '">' + brl(Math.abs(r.inicial)) + '</b></span><span class="det" style="font-size:11px">' + v('−' + NB + brl0(invMes)) + ' investimento</span></div>' +
     '<div class="kpi"><span class="rot">Gasto família</span><span class="num">' + brl0(p.total) + '</span>' +
       (aberto ? '<span class="det">mês em aberto</span><span class="det">aguardando as faturas</span>'
         : '<span class="det"><b>' + pct(p.variacaoMedia) + '</b> vs média 12m</span><span class="det"><b>' + pct(p.variacaoAnoPassado) + '</b> vs ' + mesCurto(ap) + '</span>') + '</div>' +
-    '<div class="kpi"><span class="rot">Gasto família · últimos 6 meses (mil R$)</span><div class="mini">' + barras + '</div></div>' +
-    '<div class="kpi"><span class="rot">Guardado total</span><span class="num">' + brl0(p.guardado) + '</span>' +
-      (p.guardadoNoMes > 0 ? '<span class="det baixa" style="font-weight:600">' + v('+' + brl0(p.guardadoNoMes)) + ' este mês</span>' : '') + '</div>' +
+    '<div class="kpi"><span class="rot">Guardado total</span>' +
+      (p.guardadoNoMes > 0 ? '<span class="det">Com <b class="baixa">' + v('+' + brl0(p.guardadoNoMes)) + '</b> deste mês fica</span>' : '') +
+      '<span class="num">' + brl0(p.guardado) + '</span></div>' +
+    '<div class="kpi largo"><span class="rot">Gasto família · últimos 6 meses</span>' +
+      graficoSerie(p.serie.map(function (s) { return s.total; }), prox, p.media12, p.ref, prox == null) + '</div>' +
     '</div>';
+}
+
+/** Onde se come: em casa (iFood + Supermercado) × na rua (Sair pra comer). No gráfico, quem gastou menos no mês fica apagado. */
+function ondeSeCome(p) {
+  var o = p.ondeCome; if (!o || !o.meses) return '';
+  var casa = o.casa, rua = o.rua, ganha = casa.total >= rua.total ? 'casa' : 'rua';
+  var k = function (x) { return x >= 1000 ? num(x / 1000, 1) + 'k' : num(x, 0); };
+  var lado = function (l, tit, cls) {
+    return '<div class="oc-lado ' + cls + (ganha === cls ? ' ganha' : '') + '"><span class="oc-tit">' + tit + '</span><b class="oc-tot">' + brl0(l.total) + '</b>' +
+      l.subs.map(function (s) { return '<div class="oc-sub"><span>' + esc(rotuloCat(s.nome) || s.nome) + '</span><span>' + brl0(s.valor) + '</span></div>'; }).join('') + '</div>';
+  };
+  var maior = Math.max.apply(null, o.meses.map(function (m) { return m.casa + m.rua; }).concat([1])), H = 96;
+  var cols = o.meses.map(function (m, i) {
+    var g = m.casa >= m.rua ? 'casa' : 'rua', atual = i === o.meses.length - 1;
+    return '<div class="oc-col' + (atual ? ' atual' : '') + '"><span class="oc-v casa' + (g !== 'casa' ? ' perde' : '') + '">' + k(m.casa) + '</span>' +
+      '<span class="oc-pilha"><i class="casa' + (g !== 'casa' ? ' perde' : '') + '" style="height:' + Math.round(m.casa / maior * H) + 'px"></i>' +
+      '<i class="rua' + (g !== 'rua' ? ' perde' : '') + '" style="height:' + Math.round(m.rua / maior * H) + 'px"></i></span>' +
+      '<span class="oc-v rua' + (g !== 'rua' ? ' perde' : '') + '">' + k(m.rua) + '</span><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+  }).join('');
+  return '<div class="card oc">' + cab('Onde se come', 'família · ' + MESES[p.ref.mes - 1].toLowerCase(), true) +
+    '<div class="oc-lados">' + lado(casa, 'Em casa', 'casa') + '<span class="oc-x">×</span>' + lado(rua, 'Na rua', 'rua') + '</div>' +
+    '<div class="oc-graf">' + cols + '</div>' +
+    '<div class="legenda"><span><i style="background:var(--oc-casa)"></i>Em casa · iFood e Supermercado</span><span><i style="background:var(--oc-rua)"></i>Na rua · Sair pra comer</span><span><i style="background:var(--suave);opacity:.5"></i>Apagado: o lado que gastou menos no mês</span></div></div>';
 }
 
 function oQueMudou(p) {
@@ -455,7 +474,7 @@ function repasse(p) {
     lv('Diferença ÷ 2', brl((r.familiaXP - r.familiaSantander) / 2)) + lv('Pessoal Thuany no XP', '+' + NB + brl(r.pessoalThuanyXP)) +
     (r.soTrindade ? lv('Só Trindade, pago pela Thuany', '−' + NB + brl(r.soTrindade)) : '') +
     '<div style="border-top:1px solid var(--linha);padding-top:10px" class="linha-valor"><span>Repasse inicial' + (r.inicial < 0 ? ' <span class="alta">(Trindade → Thuany)</span>' : '') + '</span><span class="' + si.classe + '" style="font-size:17px;font-weight:700">' + brl(Math.abs(r.inicial)) + '</span></div>' +
-    '<div class="linha-valor"><span>Abatimento · investimento <a href="#" data-a="editarInvest" style="font-size:12px">alterar</a></span><span>−' + NB + brl(r.investimento) + '</span></div>' +
+    '<div class="linha-valor"><span>Abatimento · investimento' + (r.investimentoCasal != null && r.parteTrindadePct !== 100 ? ' <small class="suave">(' + num(r.parteTrindadePct, 0) + '% de ' + brl0(r.investimentoCasal) + ')</small>' : '') + ' <a href="#" data-a="editarInvest" style="font-size:12px">alterar</a></span><span>−' + NB + brl(r.investimento) + '</span></div>' +
     '<div class="total-repasse"><span class="' + sf.classe + '" style="font-size:13px;font-weight:' + (sf.forte ? 800 : 600) + ';white-space:nowrap">' + sf.rotulo + '</span><b class="' + sf.classe + '">' + brl(Math.abs(r.final)) + '</b></div>' +
     (p.repasseFeito ? '<div class="linha-valor"><span class="ok">✓ Repasse feito' + (p.repasseFeito.data ? ' em ' + esc(p.repasseFeito.data) : '') + '</span><span>' + brl(p.repasseFeito.valor) + ' · <a href="#" data-a="registrarRepasse">alterar</a></span></div>' +
       (Math.abs(p.repasseFeito.valor - Math.abs(r.final)) >= 0.01 ? '<div class="aviso">O valor feito difere do calculado em ' + brl(Math.abs(p.repasseFeito.valor - Math.abs(r.final))) + '.</div>' : '')
@@ -514,9 +533,9 @@ function soma(arr) { return arr.reduce(function (s, x) { return s + Number(x.val
 
 var CORES_PIZZA = ['#0d9488', '#534AB7', '#D85A30', '#E0A92B', '#378ADD', '#D4537E', '#639922', '#9B8FE8', '#8A5A3C'];
 /** 8 meses anteriores + o mês (destaque) + o próximo só com as parcelas já comprometidas (tracejado) e a média de 12m em cima. */
-function graficoSerie(serie, prox, media, ref) {
+function graficoSerie(serie, prox, media, ref, semProx) {
   if (!serie) return '';
-  var meses = []; for (var i = 8; i >= 1; i--) meses.push(somarMes(ref, -i)); meses.push(ref); var px = somarMes(ref, 1);
+  var n = serie.length - 1, meses = []; for (var i = n; i >= 1; i--) meses.push(somarMes(ref, -i)); meses.push(ref); var px = somarMes(ref, 1);
   var maior = Math.max.apply(null, serie.concat([prox || 0, media || 0, 1])), H = 64;
   var col = function (val, m, cls, extra) {
     return '<div class="gs-col ' + cls + '"><span class="gs-v">' + (val >= 1000 ? num(val / 1000, 1) + 'k' : num(val, 0)) + '</span>' +
@@ -524,9 +543,9 @@ function graficoSerie(serie, prox, media, ref) {
   };
   // a linha da média fica por cima de todas as barras, na altura da média (barras: 64px + rótulo do mês embaixo)
   var marca = media ? '<b class="gs-media" style="bottom:' + (Math.round(media / maior * H) + 17) + 'px"></b>' : '';
-  return '<div class="gs"><div class="gs-cols">' + serie.map(function (v, i) { return col(v, meses[i], i === 8 ? 'atual' : ''); }).join('') +
-    col(prox || 0, px, 'prox') + marca + '</div><div class="gs-leg"><span><i class="ponto-atual"></i>' + MES3[ref.mes - 1] + ' (este mês)</span>' +
-    '<span><i class="tracejado"></i>' + MES3[px.mes - 1] + ': só parcelas que já caem</span>' + (media ? '<span><i class="traco-media"></i>média 12m ' + brl0(media) + '</span>' : '') + '</div></div>';
+  return '<div class="gs"><div class="gs-cols" style="grid-template-columns:repeat(' + (serie.length + (semProx ? 0 : 1)) + ',minmax(0,1fr))">' + serie.map(function (v, i) { return col(v, meses[i], i === n ? 'atual' : ''); }).join('') +
+    (semProx ? '' : col(prox || 0, px, 'prox')) + marca + '</div><div class="gs-leg"><span><i class="ponto-atual"></i>' + MES3[ref.mes - 1] + ' (este mês)</span>' +
+    (semProx ? '' : '<span><i class="tracejado"></i>' + MES3[px.mes - 1] + ': só parcelas que já caem</span>') + (media ? '<span><i class="traco-media"></i>média 12m ' + brl0(media) + '</span>' : '') + '</div></div>';
 }
 function corPizza(x, i) { return /^Outras \(/.test(x.nome) ? '#9CA3AF' : CORES_PIZZA[i % CORES_PIZZA.length]; }
 /** Gráfico circular com % e valor em R$ ao lado. */
@@ -2210,6 +2229,15 @@ function lancarFixos() {
 
 // ------------------------------------------------------------------ ajustes
 
+/** Valor dos Ajustes: mostra o valor e um lápis; ao editar, campo + Salvar; depois mostra "salvando…" e "✓ salvo". */
+function valorEd(id, texto, valorCampo, ph) {
+  if (S.vedAberto === id) return '<span class="ved"><input id="ved-in" inputmode="decimal" value="' + esc(valorCampo) + '" placeholder="' + esc(ph || '') + '">' +
+    '<button class="botao peq" style="width:auto;margin:0;padding:8px 14px" data-a="vedSalvar" data-v="' + esc(id) + '">Salvar</button><button class="x" data-a="vedCancelar" aria-label="Cancelar">×</button></span>';
+  var st = S.vedEstado && S.vedEstado.id === id ? S.vedEstado.st : '';
+  return '<span class="ved">' + (st === 'salvando' ? '<small class="salvando">salvando…</small>' : st === 'ok' ? '<small class="ok">✓ salvo</small>' : '') +
+    '<b>' + esc(texto) + '</b><button class="lapis" data-a="vedEditar" data-v="' + esc(id) + '" aria-label="Alterar">✎</button></span>';
+}
+
 function telaAjustes() {
   var c = S.config;
   var h = topo('Configurações', 'Ajustes');
@@ -2235,17 +2263,19 @@ function telaAjustes() {
   var chaveMes = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0');
   var invMes = (c.investimentos || {})[chaveMes];
   h += '<!--S:repasse-->';
-  h += '<div class="card">' + cab('Repasse', 'Thuany → Trindade', true) +
-    linha('Valor para investir', 'padrão de todo mês', campo('investimentoPadrao', num(c.investimentoPadrao, 2))) +
-    linha('Investido em ' + mesCurto(S.ref), 'deixe vazio para usar o padrão', '<input inputmode="decimal" data-c="cfgInvMes" value="' + (invMes != null ? num(invMes, 2) : '') + '" placeholder="' + num(c.investimentoPadrao, 2) + '">') +
-    linha('Guardado inicial', 'acumulado antes de ' + mesCurto({ ano: +String(c.guardadoDesde || '2026-12').slice(0, 4), mes: +String(c.guardadoDesde || '2026-12').slice(5) }) + '; daí em diante o painel soma o investido de cada mês', campo('guardadoInicial', num(c.guardadoInicial, 2))) + '</div>';
+  var pct = c.parteTrindadeInvest != null ? c.parteTrindadeInvest : 50, invUsado = invMes != null ? invMes : c.investimentoPadrao;
+  h += '<div class="card">' + cab('Repasse e investimento', 'Thuany → Trindade', true) +
+    linha('Investimento do casal', 'padrão de todo mês · soma no guardado', valorEd('investimentoPadrao', brl(c.investimentoPadrao || 0), num(c.investimentoPadrao || 0, 2))) +
+    linha('Parte do Trindade', 'entra no repasse: ' + brl(invUsado * pct / 100) + ' em ' + mesCurto(S.ref) + ' · o resto sai da Thuany', valorEd('parteTrindadeInvest', num(pct, 0) + '%', num(pct, 0))) +
+    linha('Investido em ' + mesCurto(S.ref), invMes != null ? 'valor só deste mês · apague para usar o padrão' : 'usando o padrão', valorEd('invMes', brl(invUsado || 0), invMes != null ? num(invMes, 2) : '', num(c.investimentoPadrao || 0, 2))) +
+    linha('Guardado inicial', 'acumulado antes de ' + mesCurto({ ano: +String(c.guardadoDesde || '2026-12').slice(0, 4), mes: +String(c.guardadoDesde || '2026-12').slice(5) }) + '; daí em diante o painel soma o investido de cada mês', valorEd('guardadoInicial', brl(c.guardadoInicial || 0), num(c.guardadoInicial || 0, 2))) + '</div>';
   h += '<!--S:painel-->';
   h += '<div class="card">' + cab('Painel', 'como o app compara os meses', true) +
     linha('Alerta de variação', '“O que mudou” mostra a partir de', '<select data-c="cfgAlerta" style="width:110px">' + [0.05, 0.1, 0.15, 0.2].map(function (x) { return '<option value="' + x + '"' + (Math.abs(x - c.alertaVariacao) < 1e-9 ? ' selected' : '') + '>±' + Math.round(x * 100) + '%</option>'; }).join('') + '</select>') +
     linha('Média de referência', '', '<span class="suave">12 meses</span>') + '</div>';
   h += '<!--S:casa-->';
   h += '<div class="card">' + cab('Casa · contas fixas', 'entram sozinhas no 1º acesso do mês · a luz você confirma', true) + (c.fixosCasa || []).map(function (f, i) {
-    return '<div class="ajuste"><div class="meio" style="flex:1"><span>' + esc(f.nome) + '</span><small>' + esc(rotuloCat(f.categoria)) + '</small></div><input inputmode="decimal" data-c="cfgFixo" data-v="' + i + '" value="' + num(f.valor, 2) + '"><button class="x" data-a="tirarFixo" data-v="' + i + '" aria-label="Remover">×</button></div>';
+    return '<div class="ajuste"><div class="meio" style="flex:1"><span>' + esc(f.nome) + '</span><small>' + esc(rotuloCat(f.categoria)) + '</small></div>' + valorEd('fixo:' + i, brl(f.valor), num(f.valor, 2)) + '<button class="x" data-a="tirarFixo" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') + linha('Luz', 'pedir o valor todo mês', '<input type="checkbox" class="sw" role="switch" data-c="cfgLuz"' + (c.luzPedirTodoMes !== false ? ' checked' : '') + '>') +
     '<button class="botao sec peq" data-a="novoFixo">+ Nova conta fixa</button></div>';
   h += '<!--S:agrup-->';
@@ -2459,14 +2489,16 @@ function camposNovaCat(lista) {
 }
 function nomeNovaCat() { var n = document.getElementById('nc-n').value.trim(), p = document.getElementById('nc-pai').value; return n ? (p ? p + ' · ' + n : n) : ''; }
 function listaCatThu() { return (S.config.categoriasThuany || (S.painel && S.painel.pessoalThuany && S.painel.pessoalThuany.categoriasLista) || []).slice(); }
-function salvarCfg(parcial) {
+var cfgAoSalvar = [];
+function salvarCfg(parcial, aoTerminar) {
   Object.assign(cfgPendente, parcial); Object.assign(S.config, parcial);
+  if (aoTerminar) cfgAoSalvar.push(aoTerminar);
   clearTimeout(salvarCfgTimer);
   salvarCfgTimer = setTimeout(function () {
-    var d = cfgPendente; cfgPendente = {};
-    api('salvarConfig', d).then(function (c) { var fam = S.config.categoriasFamilia; S.config = c; S.config.categoriasFamilia = fam; toast('Ajustes salvos'); })
-      .catch(function (e) { toast('Não salvou: ' + e.message); });
-  }, 700);
+    var d = cfgPendente, cbs = cfgAoSalvar; cfgPendente = {}; cfgAoSalvar = [];
+    api('salvarConfig', d).then(function (c) { var fam = S.config.categoriasFamilia; S.config = c; S.config.categoriasFamilia = fam; if (cbs.length) cbs.forEach(function (f) { f(true); }); else toast('Ajustes salvos'); })
+      .catch(function (e) { cbs.forEach(function (f) { f(false); }); toast('Não salvou: ' + e.message); });
+  }, aoTerminar ? 0 : 700);
 }
 
 // ------------------------------------------------------------------ folha (janela)
@@ -2730,6 +2762,32 @@ var ACOES = {
   catThuDel: function (el) { var n = el.getAttribute('data-v'); salvarCfg({ categoriasThuany: listaCatThu().filter(function (c) { return c !== n; }) }); render(); },
   salvarFixo: salvarFixo,
   editarFixo: function (el) { S.editFixo = el.getAttribute('data-v') || null; render(); },
+  vedEditar: function (el) {
+    S.vedAberto = el.getAttribute('data-v'); S.vedEstado = null; render();
+    var i = document.getElementById('ved-in'); if (i) { i.focus(); i.select(); }
+  },
+  vedCancelar: function () { S.vedAberto = null; render(); },
+  vedSalvar: function (el) {
+    var id = el.getAttribute('data-v'), inp = document.getElementById('ved-in'), txt = inp ? inp.value.trim() : '', c = S.config, o = {};
+    var n = txt === '' ? null : lerValor(txt);
+    if (id === 'invMes') {
+      var k = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0'), inv = Object.assign({}, c.investimentos || {});
+      if (n == null) delete inv[k]; else if (n >= 0) inv[k] = n; else { toast('Valor inválido'); return; }
+      o.investimentos = inv;
+    } else {
+      if (!(n >= 0)) { toast('Valor inválido'); return; }
+      if (id === 'parteTrindadeInvest') { if (n > 100) { toast('Use de 0 a 100%'); return; } o.parteTrindadeInvest = n; }
+      else if (/^fixo:/.test(id)) { var l = c.fixosCasa.map(function (f) { return Object.assign({}, f); }); l[+id.split(':')[1]].valor = n; o.fixosCasa = l; }
+      else o[id] = n;
+    }
+    S.vedAberto = null; S.vedEstado = { id: id, st: 'salvando' }; render();
+    limparCachePainel();
+    salvarCfg(o, function (ok) {
+      if (ok && S.painel && S.painel.ref) { limparCachePainel(); S.painel = Object.assign({}, S.painel, { ref: { ano: 0, mes: 0 } }); }   // o painel recalcula ao abrir
+      S.vedEstado = ok ? { id: id, st: 'ok' } : null; if (S.aba === 'ajustes') render();
+      setTimeout(function () { if (S.vedEstado && S.vedEstado.id === id) { S.vedEstado = null; if (S.aba === 'ajustes') render(); } }, 3000);
+    });
+  },
   editarInvest: function () { S.aba = 'ajustes'; render(); window.scrollTo(0, 0); },
   tirarFixo: function (el) { var l = S.config.fixosCasa.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ fixosCasa: l }); render(); },
   novoFixo: function () {
@@ -3017,6 +3075,7 @@ var DIGITA = {
   }
 };
 document.addEventListener('input', function (ev) { var el = ev.target.closest('[data-d]'); if (el && DIGITA[el.getAttribute('data-d')]) DIGITA[el.getAttribute('data-d')](el); });
+document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.id === 'ved-in') { var b = document.querySelector('[data-a=vedSalvar]'); if (b) b.click(); } if (ev.key === 'Escape' && ev.target.id === 'ved-in') ACOES.vedCancelar(); });
 document.addEventListener('change', function (ev) { var el = ev.target.closest('[data-c]'); if (el && MUDANCAS[el.getAttribute('data-c')]) MUDANCAS[el.getAttribute('data-c')](el); });
 if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (S.tema === 'auto') { aplicarTema(); render(); } });
 

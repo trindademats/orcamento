@@ -3,7 +3,7 @@
   var semente = 7; function rnd() { semente = (semente * 16807) % 2147483647; return (semente - 1) / 2147483646; }
   function r2(n) { return Math.round(n * 100) / 100; }
   var cfg = JSON.parse(JSON.stringify({
-    investimentoPadrao: 2000, guardadoInicial: 34000, alertaVariacao: 0.10, mediaMeses: 12, compararAnoAnterior: true, luzPedirTodoMes: true,
+    investimentoPadrao: 4000, parteTrindadeInvest: 50, guardadoInicial: 63000, alertaVariacao: 0.10, mediaMeses: 12, compararAnoAnterior: true, luzPedirTodoMes: true,
     fixosCasa: [{ nome: 'Condomínio', valor: 850, categoria: 'DESPESAS CASA' }, { nome: 'Internet', valor: 110, categoria: 'DESPESAS CASA' },
       { nome: 'Gás', valor: 68, categoria: 'DESPESAS CASA' }, { nome: 'Netflix', valor: 20.90, categoria: 'DESPESAS CASA' },
       { nome: 'Educação Sophie', valor: 382, categoria: 'SOPHIE - Educação' }, { nome: 'Planos de saúde', valor: 266.07, categoria: 'SAÚDE - Planos' }],
@@ -86,7 +86,7 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.6.1' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.6.2' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
