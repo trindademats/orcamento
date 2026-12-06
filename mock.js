@@ -23,6 +23,8 @@
     ['Farmácia Beta', 'SAÚDE - Farmácia', 210], ['Parquinho Gama', 'SOPHIE - Parquinhos', 140], ['Loja Infantil', 'SOPHIE - Vestuário/Brinq.', 230], ['Pet Shop', 'PETS - Ração/Brinq', 190],
     ['Banho Pet', 'PETS - Banho', 120], ['Cinema Delta', 'LAZER', 160], ['Loja de Departamento', 'COMPRAS', 480], ['Assinatura Streaming', 'PESSOAL', 210], ['Seguro do carro dela', 'PESSOAL THUANY', 256.45]];
   var rasc = { leituras: {}, decisoes: {}, lancados: {} }, repasses = {}, luzMock = null, luzEmailMock = null, emailMock = { ligada: true, ultima: '2026-12-04T10:00:00Z', proxima: new Date(Date.now() + 3600000).toISOString(), lendo: [], erro: { quando: '2026-12-04T13:00:00Z', erro: 'Falta autorização do Gmail: no editor do Apps Script, rode autorizarEmail uma vez.' } };
+  window.__mockXP = xp;   // só para os testes da demonstração
+  function regMock() { return { reg: { xp: xp, thuany: thuany.map(function (t) { return Object.assign({ ano: Math.floor(Object.keys(t.valores)[0] / 100) }, t); }), pessoal: pessoal, eventos: eventosTrilha }, familia: CATS.slice(0, 24) }; }
   function sitRasc() { var f = {}; ['XP', 'SAN', 'DEB', 'NU'].forEach(function (k) { var l = rasc.leituras[k]; f[k] = l ? { arquivo: l.arquivo, quando: l.quando, resumo: l.resumo, manual: !!(l.dados && l.dados.manual), aRevisar: { XP: 12, SAN: 6, DEB: 3, NU: 20 }[k], ignorados: k === 'DEB' ? 2 : k === 'SAN' ? 1 : 0 } : null; });
     return { fontes: f, decididos: Object.keys(rasc.decisoes).length, lancados: Object.keys(rasc.lancados).length, salvoEm: rasc.salvoEm,
       lancadosApp: Object.assign({}, lancApp(), { FIX: { n: 5, quando: '2026-12-01T10:00:00Z' }, LUZ: luzMock }), luzEmail: luzEmailMock, email: emailMock, progresso: rasc.progresso || null }; }
@@ -49,7 +51,12 @@
     var vr = {}; vr[k] = r2(80 + rnd() * 250); thuany.push({ ano: d.ano, linha: thuany.length + 3, descricao: i % 2 ? 'RENNER' : 'VIA MIA', pessoa: 'Meu', categoria: '', valores: vr });
     var vc = {}; vc[k] = r2(40 + rnd() * 60); thuany.push({ ano: d.ano, linha: thuany.length + 3, descricao: 'CHURCHILL RESTAURANTE', pessoa: 'Meu', categoria: '', valores: vc });
   }
+  xp.push({ k: 202609, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '1 de 10', categoria: 'COMPRAS' });
+  xp.push({ k: 202610, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '2 de 10', categoria: 'COMPRAS' });
   xp.push({ k: 202611, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '3 de 10', categoria: 'COMPRAS' });
+  // demonstração dos alertas: academia com a parcela 2 lançada em outubro e de novo em novembro
+  xp.push({ k: 202610, linha: xp.length + 2, data: '10/09/2026', estab: 'ACADEMIA DA VILA', nome: 'Academia da Vila', valor: 89.9, parcela: '2 de 12', categoria: 'SOPHIE - Educação' });
+  xp.push({ k: 202611, linha: xp.length + 2, data: '10/09/2026', estab: 'ACADEMIA DA VILA', nome: 'Academia da Vila', valor: 89.9, parcela: '2 de 12', categoria: 'SOPHIE - Educação' });
   thuany.push({ ano: 2026, linha: thuany.length + 3, descricao: 'KIPLING 6x(jul-dez)', pessoa: 'Meu', categoria: '', valores: { 202607: 216.5, 202608: 216.5, 202609: 216.5, 202610: 216.5, 202611: 216.5, 202612: 216.5 } });
   thuany.push({ ano: 2026, linha: thuany.length + 3, descricao: 'NIKE 3x(dez-fev27)', pessoa: 'Meu', categoria: '', valores: { 202612: 270.01, 202701: 270.01, 202702: 270.01 } });
   thuany.push({ ano: 2026, linha: thuany.length + 3, descricao: 'TÊNIS 3x(nov-jan27)', pessoa: 'Trindade', categoria: 'COMPRAS', valores: { 202611: 90, 202612: 90, 202701: 90 } });
@@ -76,10 +83,11 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.5.8' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.5.9' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
+    if (acao === 'atualizarDados') return demora({ ok: true }, 400);
     // ---- rascunho, desfazer, repasse, manutenção (modo demonstração)
     if (acao === 'situacaoRascunho') return demora(sitRasc());
     if (acao === 'redefinir') { if (d.chave) rasc.decisoes[d.chave] = Object.assign({}, rasc.decisoes[d.chave] || {}, { pessoa: d.pessoa, categoria: d.categoria, evento: d.evento });
@@ -125,6 +133,7 @@
       return demora(sitRasc(), 800);
     }
     if (acao === 'abrirRevisao') {
+      window.obterRegistros_ = regMock;
       var L = rasc.leituras;
       return Promise.all([L.SAN ? window.MockAPI('lerSantander', {}) : null, L.DEB ? window.MockAPI('lerExtrato', { ano: d.ano, mes: d.mes - 1 }) : null]).then(function (x) {
         return window.MockAPI('prepararRevisao', { ano: d.ano, mes: d.mes, csvXP: L.XP && L.XP.dados.csv, santander: x[0], extrato: x[1], csvNU: L.NU && L.NU.dados.csv }).then(function (rev) {
@@ -162,11 +171,12 @@
         v.forEach(function (x, i) { var a = 2024 + Math.floor(i / 12), m = i % 12 + 1; o[a + '-' + String(m).padStart(2, '0')] = x; }); return o; };
       return demora(calcularAnual_({ ano: d.ano }), 700);
     }
+    if (acao === 'conferirParcelas') { window.obterRegistros_ = regMock; return demora(conferirParcelas_(d), 500); }
     if (acao === 'previaEvento') {
       var mk = function (r, dt, ds, v, p, ev) { return { ref: r, destino: 'XP', ano: 2026, linha: r.length, data: dt, descricao: ds, valor: v, pessoa: p, evento: ev || '' }; };
       if (!d.novo) return demora({ entram: [], saem: [mk('X|1', '12/07/2026', 'Hotel Fasano', 1890, 'Família', d.antigo), mk('X|2', '13/07/2026', 'Restaurante Satyricon', 420.5, 'Família', d.antigo)], ficam: [] }, 500);
-      return demora({ entram: [mk('X|3', '19/07/2026', 'Posto Shell', 280, 'Família'), mk('P|4', '20/07/2026', 'Uber aeroporto', 64.9, 'Trindade'), mk('X|5', '21/07/2026', 'Farmácia Venâncio', 38.7, 'Família')],
-        saem: d.antigo ? [mk('X|1', '12/07/2026', 'Hotel Fasano', 1890, 'Família', d.antigo)] : [], ficam: d.antigo ? [mk('X|2', '15/07/2026', 'Restaurante Satyricon', 420.5, 'Família', d.antigo)] : [] }, 600);
+      return demora({ entram: [mk('X|3', '04/11/2026', 'Posto Shell', 280, 'Família'), mk('P|4', '04/11/2026', 'Uber aeroporto', 64.9, 'Trindade')],
+        saem: d.antigo ? [mk('X|1', '08/11/2026', 'Farmácia Venâncio', 38.7, 'Família', d.antigo)] : [], ficam: d.antigo ? [mk('X|2', '05/11/2026', 'Restaurante Fictício', 447.12, 'Família', d.antigo)] : [] }, 600);
     }
     if (acao === 'aplicarEvento') { var lst = (cfg.eventos || []).filter(function (e) { return e.nome !== d.antigo; }); if (d.novo) lst.push(d.novo); cfg.eventos = lst; return demora({ feitos: d.marcar.length + d.desmarcar.length, faltaram: 0, erros: [], eventos: lst }, 500); }
     if (acao === 'renomearPessoasThuany') { var rr = { simulacao: !!d.simular, linhas: [{ aba: 'Lançamentos24', familia: 210, soTrindade: 0 }, { aba: 'Lançamentos25', familia: 388, soTrindade: 0 }, { aba: 'Lançamentos26', familia: 341, soTrindade: 6 }],
@@ -183,7 +193,8 @@
       var k = d.ano * 100 + d.mes, itens = [];
       xp.filter(function (x) { return x.k === k; }).forEach(function (x) {
         itens.push({ id: 'X' + x.linha, destino: 'XP', linha: x.linha, origem: /Condom|Internet|Gás|Netflix|Educação|Planos|Luz/.test(x.nome) ? 'FIX' : 'XP', data: x.data, descricao: x.nome, original: x.estab, chave: x.estab,
-          valor: x.valor, parcela: x.parcela, categoria: x.categoria, pessoa: x.categoria === 'PESSOAL' ? 'Trindade' : x.categoria === 'PESSOAL THUANY' ? 'Thuany' : 'Família', subitens: null });
+          valor: x.valor, parcela: x.parcela, categoria: x.categoria, pessoa: x.categoria === 'PESSOAL' ? 'Trindade' : x.categoria === 'PESSOAL THUANY' ? 'Thuany' : 'Família', subitens: null,
+          evento: (eventosTrilha['XP|2026|' + x.linha] || {}).evento || '', macro: (eventosTrilha['XP|2026|' + x.linha] || {}).macro || '' });
       });
       thuany.filter(function (t) { return t.valores[k] != null; }).forEach(function (t) {
         var sub = detalhes[t.descricao] || null;
@@ -194,6 +205,21 @@
         valor: r.valor, parcela: r.parcela, categoria: r.categoria, pessoa: 'Trindade', evento: r.evento, subitens: null }); });
       window.MOCK_ITENS = window.MOCK_ITENS || {}; itens.forEach(function (i) { i.chaveDet = i.id + '|' + k; i.item = MOCK_ITENS[i.chaveDet] || ''; });
       return demora({ ano: d.ano, mes: d.mes, itens: itens, total: r2(itens.reduce(function (s, i) { return s + i.valor; }, 0)) });
+    }
+    if (acao === 'localizarLancamento') { var lx = xp.filter(function (x) { return x.k === 202611; })[0]; return demora({ destino: 'XP', ano: 2026, linha: lx ? lx.linha : 1 }, 300); }
+    if (acao === 'detalheEvento') {
+      var ev = (cfg.eventos || []).filter(function (e) { return e.nome === d.nome; })[0], its = [];
+      xp.forEach(function (x) { var t = eventosTrilha['XP|2026|' + x.linha]; if (t && t.evento === d.nome) its.push({ ref: 'XP|2026|' + x.linha, destino: 'XP', ano: 2026, mes: x.k % 100, linha: x.linha, data: x.data, descricao: x.nome, valor: x.valor, pessoa: 'Família', categoria: x.categoria, macro: t.macro || '', origem: 'XP' }); });
+      pessoal.forEach(function (r) { if (r.evento === d.nome) its.push({ ref: 'PESSOAL|2026|' + r.linha, destino: 'PESSOAL', ano: 2026, mes: r.k % 100, linha: r.linha, data: r.data, descricao: r.desc, valor: r.valor, pessoa: 'Trindade', categoria: r.categoria, macro: r.macro || '', origem: r.origem }); });
+      var nd = function (x) { var p = String(x || '').split('/'); return +(p[2] || 0) * 10000 + +(p[1] || 0) * 100 + +(p[0] || 0); };
+      its.sort(function (a, b) { return nd(a.data) - nd(b.data) || b.valor - a.valor; });
+      return demora({ evento: ev, itens: its }, 500);
+    }
+    if (acao === 'definirEvento') {
+      var ch = d.destino + '|' + d.ano + '|' + d.linha;
+      if (d.destino === 'PESSOAL') pessoal.forEach(function (r) { if (r.linha === d.linha) { r.evento = d.evento; r.macro = d.macro; } });
+      else if (d.evento) eventosTrilha[ch] = { evento: d.evento, macro: d.macro || '' }; else delete eventosTrilha[ch];
+      return demora({ ok: true }, 300);
     }
     if (acao === 'salvarItem') { window.MOCK_ITENS = window.MOCK_ITENS || {}; MOCK_ITENS[d.chaveDet] = d.item; return demora({ ok: true }, 300); }
     if (acao === 'editarLancamento') return demora({ ok: true, alcance: d.destino === 'XP' ? 'todas as compras de ' + d.chave : 'só esta linha' });
@@ -211,12 +237,19 @@
       var out = { ano: d.ano, mes: d.mes, mesNome: MESES[d.mes - 1], categorias: CATS.filter(function (c) { return c !== 'PAGAMENTO CARTÃO'; }), xp: null, thuany: null };
       if (d.csvXP) {
         var linhas = lerCSVXP_(d.csvXP), comp = [], ign = [];
-        linhas.forEach(function (l) { if (l.valor > 0) comp.push({ origem: 'XP', data: l.data, descricao: l.estabelecimento, valor: l.valor, parcela: l.parcela }); else ign.push({ data: l.data, descricao: l.estabelecimento, valor: l.valor, motivo: 'pagamento/estorno' }); });
+        var est = [];
+        linhas.forEach(function (l) { if (l.valor < 0 && !/pagamento/i.test(l.estabelecimento)) { est.push(l); return; } if (l.valor > 0) comp.push({ origem: 'XP', data: l.data, descricao: l.estabelecimento, valor: l.valor, parcela: l.parcela }); else ign.push({ data: l.data, descricao: l.estabelecimento, valor: l.valor, motivo: 'pagamento/estorno' }); });
         var conhecidos = {}; xp.forEach(function (x) { conhecidos[x.estab] = x; });
         out.xp = { itens: agrupar_(comp, [], MESES[d.mes - 1], true).map(function (g, i) {
           var c = conhecidos[norm_(g.descricao)];
           return { id: 'x' + i, data: g.data, estabelecimento: g.descricao, valor: g.valor, parcela: parcelaANO_(g.parcela), conhecido: !!c, nome: c ? c.nome : '', categoria: c ? c.categoria : '', sugestaoDe: null, grupo: g.grupo || null, duplicado: i === 0 };
         }), ignorados: ign, jaExistemNoMes: 0 };
+        out.xp.itens.forEach(function (it) { it.duplicado = false; });
+        var rx = regMock().reg.xp;
+        marcarParcelasNaRevisao_(out.xp.itens, d.ano, d.mes, rx);
+        est.forEach(function (e, i) { var c = conhecidos[norm_(e.estabelecimento)];
+          out.xp.itens.push(ligarEstorno_({ id: 'e' + i, data: e.data, estabelecimento: e.estabelecimento, valor: e.valor, parcela: parcelaANO_(e.parcela), estorno: true, conhecido: !!c, nome: c ? c.nome : '', categoria: c ? c.categoria : '', grupo: null }, rx, null)); });
+        out.xp.faturaRepetida = faturaRepetida_(out.xp.itens, d.ano, d.mes, rx);
       }
       if (d.santander || d.extrato) {
         var its = [].concat(d.santander ? agrupar_(d.santander.itens, cfg.regrasAgrupamento, MESES[d.mes - 1], true) : [], d.extrato ? agrupar_(d.extrato.itens, [], MESES[d.mes - 1], true) : []);

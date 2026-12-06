@@ -758,6 +758,7 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
     pessoais = null; compromissos = null;
   }
   return {
+    alertasParcelas: etapa === 'essencial' ? [] : (function () { try { return alertasParcelasDoMes_(reg.xp, K); } catch (e) { return []; } })(),
     etapa: etapa, temposCalc: { pessoalTrindade: tc1 - tc0, pessoalThuany: tc2 - tc1, graficos: tc3 - tc2, familia: tc0 - TC_INICIO },
     ref: { ano: ano, mes: mes, mesNome: MESES[mes - 1] },
     total: total, media12: media12, totalAnoPassado: totalAnoPassado,
@@ -778,17 +779,17 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
  */
 function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
   var ENC = /MULTA|JUROS|\bIOF\b|ENCARGO|REFINANCIAMENTO|TARIFA|ANUIDADE/i;
-  var EV = reg.eventos || {}, DET = detalhesSeguro_();
+  var EV = reg.eventos || {}, DET = detalhesSeguro_(), CT = {}; try { CT = lerCatThuany_() || {}; } catch (e) { }   // categoria escolhida para o "Só Trindade"
   function itensDe(k) {
     var out = [];
     (reg.pessoal || []).forEach(function (r) { if (r.k === k) out.push({ nome: r.desc, valor: r.valor, categoria: r.categoria || 'Sem categoria', evento: r.evento || '',
-      macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha,
+      macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha, destino: 'PESSOAL', ano: deChave_(k).ano,
       item: DET[chaveDetPessoal_(r.data, r.original || r.desc, r.valor, r.parcela)] || '' }); });
     reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') { var e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
       out.push({ nome: x.nome || x.estab, valor: x.valor, categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: e.evento || '', macro: e.macro || '',
-        origem: origemXP_(x), parcela: x.parcela, data: x.data }); } });
-    reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) { var e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
-      out.push({ nome: t.descricao, valor: t.valores[k], categoria: 'Pago pela Thuany', evento: e.evento || '', macro: e.macro || '', origem: 'SAN', parcela: '-', data: '' }); } });
+        origem: origemXP_(x), parcela: x.parcela, data: x.data, destino: 'XP', ano: deChave_(x.k).ano, linha: x.linha }); } });
+    reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) { var e = EV['THUANY|' + t.ano + '|' + t.linha] || {}, ct = CT[nomesDoAno_(t.ano).abaThuany + '|' + t.linha];
+      out.push({ nome: t.descricao, valor: t.valores[k], categoria: ct && ct.categoria ? ct.categoria : 'Pago pela Thuany', evento: e.evento || '', macro: e.macro || '', origem: 'SAN', parcela: '-', data: '', destino: 'THUANY', ano: t.ano, linha: t.linha }); } });
     return out;
   }
   var atual = itensDe(K), hist = mesesAnt.map(itensDe);
@@ -1758,13 +1759,13 @@ function calcularPessoalThuany_(reg, cfg, K, mesesAnt) {
       if (t.pessoa !== 'Meu' || t.valores[k] == null) return;
       var aba = nomesDoAno_(t.ano).abaThuany, c = catDe(aba, t.linha, t.descricao), tot = totalDoRotulo_(t.descricao);
       var at = tot ? parcelaDoRotulo_(t.descricao, +k, t.ano) : null, e = EV['THUANY|' + t.ano + '|' + t.linha] || {};
-      out.push({ nome: t.descricao, valor: t.valores[k], categoria: c.cat, sugerida: c.sugerida, origem: 'SAN', aba: aba, linha: t.linha, item: DET[chaveDetThuany_(aba, t.linha, t.descricao)] || '',
+      out.push({ nome: t.descricao, valor: t.valores[k], categoria: c.cat, sugerida: c.sugerida, origem: 'SAN', aba: aba, linha: t.linha, destino: 'THUANY', ano: t.ano, item: DET[chaveDetThuany_(aba, t.linha, t.descricao)] || '',
         parcela: at ? at + ' de ' + tot : '-', parc: at ? { atual: at, total: tot } : null, evento: e.evento || '' });
     });
     reg.xp.forEach(function (x) {
       if (x.k !== k || norm_(x.categoria) !== 'PESSOAL THUANY') return;
       var aba = nomesDoAno_(deChave_(x.k).ano).abaANO, nome = x.nome || x.estab, c = catDe(aba, x.linha, nome);
-      out.push({ nome: nome, valor: x.valor, categoria: c.cat, sugerida: c.sugerida, origem: origemXP_(x), aba: aba, linha: x.linha, item: DET[chaveDetANO_(deChave_(x.k).ano, x.linha, x.estab, x.valor)] || '',
+      out.push({ nome: nome, valor: x.valor, categoria: c.cat, sugerida: c.sugerida, origem: origemXP_(x), aba: aba, linha: x.linha, destino: 'XP', ano: deChave_(x.k).ano, item: DET[chaveDetANO_(deChave_(x.k).ano, x.linha, x.estab, x.valor)] || '',
         parcela: x.parcela, parc: lerParcela_(x.parcela), data: x.data, evento: '' });
     });
     return out;
@@ -2021,8 +2022,8 @@ function calcularAnual_(dados) {
   var nFix = {}; fixos.forEach(function (n) { nFix[norm_(n)] = n; });
   reg.xp.forEach(function (x) {
     var d = deChave_(x.k), cn = norm_(x.categoria);
-    if (cn === 'PESSOAL') { soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Cartão XP', x.valor); return; }
-    if (cn === 'PESSOAL THUANY') { soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), 'Pessoais no XP', x.valor); return; }
+    if (cn === 'PESSOAL') { soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Sem categoria · Cartão XP', x.valor); return; }
+    if (cn === 'PESSOAL THUANY') { soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), 'Sem categoria · Cartão XP', x.valor); return; }
     var cat = catAtualFamilia_(x.categoria, fam); if (!cat || !(x.valor > 0)) return;
     var nome = x.nome || x.estab, e = EV['XP|' + d.ano + '|' + x.linha];
     addFam(x.k, cat, x.valor, lojaDe_(nome), 'XP');
@@ -2046,22 +2047,23 @@ function calcularAnual_(dados) {
         var aba = nomesDoAno_(t.ano).abaThuany, s = salvos[aba + '|' + t.linha], c;
         if (s && norm_(s.desc) === norm_(t.descricao)) c = s.categoria;
         else { var g = sugerirCatThuany_(t.descricao, palavras); c = g && catsThu.indexOf(g) >= 0 ? g : 'Sem categoria'; }
-        soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), paiDe_(c), v);
-      } else if (t.pessoa === SO_TRINDADE && anos.indexOf(d.ano) >= 0) soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Pago pela Thuany', v);
+        soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), c, v);   // categoria completa ("Pai · Sub"): o app abre as subcategorias
+      } else if (t.pessoa === SO_TRINDADE && anos.indexOf(d.ano) >= 0) soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Sem categoria · Pago pela Thuany', v);
     });
   });
   // pessoal do Trindade (aba Pessoal Trindade)
   (reg.pessoal || []).forEach(function (p) {
     var d = deChave_(p.k); if (anos.indexOf(d.ano) < 0) return;
-    soma_(mat_(out.pessoal.Trindade, d.ano, d.mes), paiDe_(p.categoria || 'Sem categoria'), p.valor);
+    soma_(mat_(out.pessoal.Trindade, d.ano, d.mes), p.categoria || 'Sem categoria', p.valor);
     if (p.evento) soma_(mat_(out.eventos, d.ano, p.evento), d.mes, p.valor);
   });
   // parcelas que continuam no ano seguinte (XP: pela última parcela vista de cada compra)
   var series = {};
   reg.xp.forEach(function (x) {
     var pc = lerParcela_(x.parcela), cat = catAtualFamilia_(x.categoria, fam); if (!pc || !cat) return;
-    var ch = norm_(x.nome || x.estab) + '|' + pc.total + '|' + Number(x.valor).toFixed(2);
-    var s = series[ch]; if (!s || x.k > s.k) series[ch] = { k: x.k, atual: pc.atual, total: pc.total, valor: x.valor, nome: x.nome || x.estab };
+    // a mesma compra em meses diferentes: data da compra + loja + nº de parcelas (o nome explicativo traz "(3 de 12)" e o valor varia centavos)
+    var ch = chaveCompraParcelada_(x);
+    var s = series[ch]; if (!s || x.k > s.k || (x.k === s.k && pc.atual > s.atual)) series[ch] = { k: x.k, atual: pc.atual, total: pc.total, valor: x.valor, nome: String(x.nome || x.estab).replace(/\s*\(\d+ de \d+\)\s*$/, '') };
   });
   out.parcelas = [];
   Object.keys(series).forEach(function (ch) {
@@ -2088,6 +2090,9 @@ function calcularAnual_(dados) {
     var curto = {}; ks.slice(0, 400).forEach(function (k) { curto[k] = L[k]; }); out.lojas[a] = curto;
   });
   try { out.ipca = ipcaGuardado_(anos[0]); } catch (e) { out.ipca = {}; out.ipcaErro = String(e.message || e); }
+  // grupo de cada categoria da família (o mesmo do painel do mês: Supermercado, Sair pra comer, Sophie, Carro…)
+  out.grupos = {}; Object.keys(fam).forEach(function (k) { var g = grupoDe_(fam[k], cfg.grupos); out.grupos[fam[k]] = { grupo: g.grupo, sub: g.sub }; });
+  out.grupos['SEM CATEGORIA'] = { grupo: 'Sem categoria', sub: 'Sem categoria' };
   out.tempo = Date.now() - t0;
   return out;
 }
@@ -2115,6 +2120,153 @@ function ipcaGuardado_(anoIni) {
       if (novos.length) { sh.getRange(sh.getLastRow() + 1, 1, novos.length, 2).setNumberFormat('@').setValues(novos.map(function (n) { return [n[0], String(n[1])]; })); }
     }
   }
+  return out;
+}
+/**
+ * Conferencias.gs — alertas de fatura repetida, de parcelas e de estornos (XP).
+ *
+ * Uma compra parcelada é reconhecida pela data da compra + loja + número total de parcelas (o valor varia centavos
+ * entre a 1ª e as outras). Em cada mês de fatura deve aparecer a parcela seguinte: 1, 2, 3…
+ *  - repetida: o mesmo número em dois meses (ex.: "3 de 12" em abril e em maio);
+ *  - faltando: um mês sem a parcela esperada (ex.: pulou da 1 para a 3);
+ *  - fora de ordem: o número não bate com o mês;
+ *  - parou: sumiu antes da última, sem estorno lançado (compra cancelada? procure o estorno na fatura);
+ *  - duas compras: mesma loja, valor e nº de parcelas, mas compradas em datas diferentes (pode ser certo; vale conferir).
+ * Fatura repetida: a maioria das compras do arquivo já está lançada em OUTRO mês (foi o que aconteceu em abril/2026).
+ */
+
+function normEst_(s) { return norm_(s || '').replace(/\s+/g, ' '); }
+function chaveCompraParcelada_(x) {
+  var p = lerParcela_(x.parcela); if (!p) return null;
+  return String(x.data || '') + '|' + normEst_(x.estab || x.estabelecimento) + '|' + p.total;
+}
+function mesTxt_(k) { var d = deChave_(k); return MESES_ABREV[d.mes - 1].toLowerCase() + '/' + String(d.ano).slice(2); }
+
+/** Séries de parcelas a partir das linhas da ANO (reg.xp). */
+function seriesParceladas_(xp) {
+  var s = {};
+  xp.forEach(function (x) {
+    var ch = chaveCompraParcelada_(x); if (!ch || !(x.valor > 0)) return;
+    var p = lerParcela_(x.parcela);
+    (s[ch] = s[ch] || { chave: ch, estab: x.estab, nome: String(x.nome || x.estab).replace(/\s*\(\d+ de \d+\)\s*$/, ''), total: p.total, valor: x.valor, data: x.data, itens: [] }).itens.push({ k: x.k, atual: p.atual, linha: x.linha, valor: x.valor });
+  });
+  Object.keys(s).forEach(function (ch) { s[ch].itens.sort(function (a, b) { return a.k - b.k || a.atual - b.atual; }); });
+  return s;
+}
+
+/** Problemas de cada série. kMax = último mês com fatura na ANO (para saber se a série "parou"). */
+function problemasDaSerie_(se, kMax) {
+  var out = [], it = se.itens, base = it[0], vistos = {};
+  it.forEach(function (e) {
+    if (vistos[e.atual] != null) out.push({ tipo: 'repetida', k: e.k, texto: 'parcela ' + e.atual + ' de ' + se.total + ' em ' + mesTxt_(vistos[e.atual]) + ' e de novo em ' + mesTxt_(e.k) });
+    else vistos[e.atual] = e.k;
+  });
+  var esperado = function (k) { return base.atual + mesesEntre_(base.k, k); };
+  var temMes = {}; it.forEach(function (e) { temMes[e.k] = true; });
+  for (var k = base.k; k <= it[it.length - 1].k; k = somarMesChave_(k, 1)) {
+    var exp = esperado(k);
+    if (!temMes[k] && exp <= se.total) out.push({ tipo: 'faltando', k: k, texto: 'falta a parcela ' + exp + ' de ' + se.total + ' em ' + mesTxt_(k) });
+  }
+  var temRepetida = out.some(function (o) { return o.tipo === 'repetida'; });
+  it.forEach(function (e, i) {
+    var exp = esperado(e.k);
+    // duas parcelas na mesma fatura (o banco adiantou uma): não é erro
+    var adiantada = it.some(function (o, j) { return j !== i && o.k === e.k && Math.abs(o.atual - e.atual) === 1; });
+    if (e.atual !== exp && !temRepetida && !adiantada)
+      out.push({ tipo: 'ordem', k: e.k, texto: 'em ' + mesTxt_(e.k) + ' veio ' + e.atual + ' de ' + se.total + ' (esperado ' + exp + ')' });
+  });
+  var ult = it[it.length - 1], prox = somarMesChave_(ult.k, 1);
+  if (ult.atual < se.total && prox <= kMax) out.push({ tipo: 'parou', k: prox, texto: 'parou na ' + ult.atual + ' de ' + se.total + ' (' + mesTxt_(ult.k) + '): cancelada? procure o estorno na fatura' });
+  return out;
+}
+function mesesEntre_(k1, k2) { var a = deChave_(k1), b = deChave_(k2); return (b.ano - a.ano) * 12 + (b.mes - a.mes); }
+
+/** Ajustes > Manutenção > Conferir parcelas e faturas. dados = { ano } (olha o ano e o anterior). */
+function conferirParcelas_(dados) {
+  var ano = Number(dados.ano) || new Date().getFullYear(), r = obterRegistros_([ano - 2, ano - 1, ano]).reg;
+  var xp = r.xp, kMax = xp.reduce(function (m, x) { return Math.max(m, x.k); }, 0), kIni = chaveMes_(ano - 1, 1);
+  var series = seriesParceladas_(xp), alertas = [];
+  Object.keys(series).forEach(function (ch) {
+    var se = series[ch]; if (se.itens[se.itens.length - 1].k < kIni) return;
+    problemasDaSerie_(se, kMax).forEach(function (p) { alertas.push({ tipo: p.tipo, k: p.k, texto: p.texto, nome: se.nome, estab: se.estab, valor: se.valor, total: se.total, data: se.data }); });
+  });
+  // duas compras parceladas iguais (mesma loja, valor e nº de parcelas) em datas diferentes, com períodos que se cruzam
+  var porLoja = {};
+  Object.keys(series).forEach(function (ch) { var se = series[ch]; var g = norm_(se.estab) + '|' + se.total + '|' + Math.round(se.valor); (porLoja[g] = porLoja[g] || []).push(se); });
+  Object.keys(porLoja).forEach(function (g) {
+    var l = porLoja[g]; if (l.length < 2) return;
+    for (var i = 1; i < l.length; i++) {
+      var a = l[i - 1], b = l[i], fimA = a.itens[a.itens.length - 1].k, iniB = b.itens[0].k;
+      if (b.itens[b.itens.length - 1].k < kIni) continue;
+      if (iniB <= somarMesChave_(fimA, a.total)) alertas.push({ tipo: 'duas', k: iniB, nome: b.nome, estab: b.estab, valor: b.valor, total: b.total,
+        texto: 'duas compras de ' + numeroBRL_(b.valor) + ' × ' + b.total + ' (' + a.data + ' e ' + b.data + '): é isso mesmo?' });
+    }
+  });
+  // faturas repetidas já lançadas: meses cuja maioria das compras é igual à de outro mês
+  var porMes = {};
+  xp.forEach(function (x) { if (x.valor > 0 && x.data && x.portador) (porMes[x.k] = porMes[x.k] || []).push(x.data + '|' + normEst_(x.estab) + '|' + x.valor.toFixed(2) + '|' + parcelaANO_(x.parcela)); });
+  var ks = Object.keys(porMes).map(Number).sort();
+  ks.forEach(function (k1, i) {
+    ks.slice(i + 1).forEach(function (k2) {
+      var c = {}, iguais = 0; porMes[k2].forEach(function (s) { c[s] = (c[s] || 0) + 1; });
+      porMes[k1].forEach(function (s) { if (c[s] > 0) { c[s]--; iguais++; } });
+      if (k1 >= kIni || k2 >= kIni) if (iguais >= 5 && iguais >= 0.5 * Math.min(porMes[k1].length, porMes[k2].length))
+        alertas.push({ tipo: 'fatura', k: k1, texto: iguais + ' compras iguais em ' + mesTxt_(k1) + ' e ' + mesTxt_(k2) + ': a mesma fatura foi lançada nos dois meses?', nome: 'Fatura XP' });
+    });
+  });
+  var ordem = { fatura: 0, repetida: 1, duas: 2, faltando: 3, ordem: 4, parou: 5 };
+  alertas.sort(function (a, b) { return ordem[a.tipo] - ordem[b.tipo] || b.k - a.k; });
+  return { alertas: alertas, kMax: kMax };
+}
+function numeroBRL_(v) { return 'R$ ' + Number(v).toFixed(2).replace('.', ','); }
+
+/** Fatura do arquivo: quantas compras já estão lançadas em OUTRO mês da ANO (a mesma fatura lançada duas vezes). */
+function faturaRepetida_(itens, ano, mes, xp) {
+  var K = chaveMes_(ano, mes), porMes = {};
+  var ch = function (data, estab, valor, parcela) { return data + '|' + normEst_(estab) + '|' + Number(valor).toFixed(2) + '|' + parcelaANO_(parcela); };
+  xp.forEach(function (x) {
+    if (x.k === K || !(x.valor > 0) || !x.data) return;
+    var m = porMes[x.k] = porMes[x.k] || {}, c = ch(x.data, x.estab, x.valor, x.parcela); m[c] = (m[c] || 0) + 1;
+  });
+  var compras = itens.filter(function (i) { return i.valor > 0; }), melhor = null;
+  Object.keys(porMes).forEach(function (k) {
+    var c = Object.assign({}, porMes[k]), n = 0;
+    compras.forEach(function (i) { var s = ch(i.data, i.estabelecimento || i.descricao, i.valor, i.parcela); if (c[s] > 0) { c[s]--; n++; } });
+    if (!melhor || n > melhor.iguais) melhor = { k: +k, iguais: n };
+  });
+  if (!melhor || melhor.iguais < 5 || melhor.iguais < 0.5 * compras.length) return null;
+  return { mes: mesTxt_(melhor.k), iguais: melhor.iguais, total: compras.length };
+}
+
+/** Na revisão: parcela que já foi lançada, ou cuja anterior falta. */
+function marcarParcelasNaRevisao_(itensXP, ano, mes, xp) {
+  var K = chaveMes_(ano, mes), series = seriesParceladas_(xp.filter(function (x) { return x.k !== K; }));
+  itensXP.forEach(function (it) {
+    var p = lerParcela_(it.parcela); if (!p) return;
+    var se = series[chaveCompraParcelada_({ data: it.data, estab: it.estabelecimento, parcela: it.parcela })];
+    if (!se) { if (p.atual > 1) it.alertaParcela = { tipo: 'sem-anteriores', texto: 'é a ' + p.atual + 'ª parcela, mas as anteriores não estão na planilha' }; return; }
+    var mesma = se.itens.filter(function (e) { return e.atual === p.atual; })[0];
+    if (mesma) { it.alertaParcela = { tipo: 'repetida', texto: 'a parcela ' + p.atual + ' de ' + p.total + ' já foi lançada em ' + mesTxt_(mesma.k) }; return; }
+    var ant = se.itens.filter(function (e) { return e.atual === p.atual - 1; })[0];
+    if (p.atual > 1 && !ant) it.alertaParcela = { tipo: 'faltando', texto: 'a parcela ' + (p.atual - 1) + ' de ' + p.total + ' não está na planilha' };
+  });
+}
+
+/** Estorno do arquivo: liga à compra original (mesma loja) e usa a categoria dela. */
+function ligarEstorno_(it, xp, dic) {
+  var n = normEst_(it.estabelecimento), cands = xp.filter(function (x) { return x.valor > 0 && normEst_(x.estab) === n; });
+  var alvo = cands.filter(function (x) { return Math.abs(x.valor - Math.abs(it.valor)) < 0.05; })[0] || cands[cands.length - 1];
+  if (alvo) { it.estornoDe = { mes: mesTxt_(alvo.k), valor: alvo.valor, parcela: alvo.parcela, nome: alvo.nome || alvo.estab }; if (!it.categoria && alvo.categoria) { it.categoria = alvo.categoria; it.nome = it.nome || alvo.nome; it.sugestaoDe = 'mesma categoria da compra'; } }
+  return it;
+}
+
+/** Painel do mês: alertas de parcelas que tocam o mês K (repetida, faltando, fora de ordem ou que pararam neste mês). */
+function alertasParcelasDoMes_(xp, K) {
+  var kMax = xp.reduce(function (m, x) { return Math.max(m, x.k); }, 0), series = seriesParceladas_(xp), out = [];
+  Object.keys(series).forEach(function (ch) {
+    var se = series[ch]; if (se.itens[0].k > K || somarMesChave_(se.itens[se.itens.length - 1].k, 1) < K) return;
+    problemasDaSerie_(se, kMax).forEach(function (p) { if (p.k === K) out.push({ tipo: p.tipo, nome: se.nome, texto: p.texto, valor: se.valor }); });
+  });
   return out;
 }
 function nomesDoAno_(a) { return { abaANO: "ANO" + String(a).slice(2), abaThuany: "Lançamentos" + String(a).slice(2) }; }
