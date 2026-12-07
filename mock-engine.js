@@ -539,7 +539,12 @@ function calcularPainel_(reg, cfg, ano, mes, opcoes) {
       subs = Object.keys(atual[n] ? atual[n].itens : {}).map(function (d) {
         var sv = atual[n].itens[d];
         var sm = hist.reduce(function (acc, m) { return acc + (m[n] && m[n].itens[d] || 0); }, 0) / 12;
-        return { nome: d, valor: r2_(sv), media: r2_(sm), diferenca: r2_(sv - sm) };
+        var sub = { nome: d, valor: r2_(sv), media: r2_(sm), diferenca: r2_(sv - sm) };
+        // conta que muda de valor (ex.: Luz): série de 8 meses + o mês, para abrir e comparar; conta fixa não abre
+        var serie = []; for (var j = 7; j >= 0; j--) serie.push(r2_(hist[j][n] && hist[j][n].itens[d] || 0)); serie.push(r2_(sv));
+        var comValor = serie.filter(function (x) { return x > 0; });
+        if (comValor.length >= 2 && Math.max.apply(null, comValor) - Math.min.apply(null, comValor) >= 1) { sub.serieItem = serie; }
+        return sub;
       });
     }
     subs.sort(function (a, b) { return b.valor - a.valor; });

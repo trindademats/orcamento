@@ -23,6 +23,7 @@ var S = {
 function lerLocal(k) { try { return localStorage.getItem('orc_' + k); } catch (e) { return null; } }
 function gravarLocal(k, v) { try { if (v == null) localStorage.removeItem('orc_' + k); else localStorage.setItem('orc_' + k, v); } catch (e) { } }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function mesCap(m) { return m.charAt(0).toUpperCase() + m.slice(1); }   // jul → Jul (rótulo dos gráficos)
 function num(v, casas) {
   return Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 }
@@ -340,8 +341,8 @@ function telaPainel() {
   var pv = S.eventosSeparados && p.semEventos ? Object.assign({}, p, p.semEventos) : p;
   var chipsEv = p.semEventos ? '<div class="chips peq"><button class="chip ' + (!S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="0">Mês com os eventos</button><button class="chip ' + (S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="1">Eventos separados</button></div>' : '';
   var an = p.analise;
-  return h + kpis(pv) + ondeSeCome(p) + chipsEv + alertaParcelasPainel(p) + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
-    pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase()) +
+  return h + kpis(pv) + chipsEv + alertaParcelasPainel(p) + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
+    pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase()) + ondeSeCome(p) +
     cardEventos(p.eventos, 'fam') + cardRanking(an, 'família · últimos 12 meses') + '</div><div>' +
     (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + repasse(p) + '</div></div>';
 }
@@ -381,15 +382,20 @@ function kpis(p) {
   // série: os 6 meses + o mês que vem (só parcelas que já caem) + a linha da média de 12 meses, como nas categorias
   var men = p.analise && p.analise.mensal, ult = men && men.length ? men[men.length - 1] : null;
   var prox = ult && ult.futuro ? ult.total : null;
+  var r = p.repasse, sf = sentido(r.final), si = sentido(r.inicial);
   return '<div class="kpis">' +
+    '<div class="kpi"><span class="rot"><span>Repasse do mês</span><span class="' + sf.classe + '"' + (sf.forte ? ' style="font-weight:800"' : '') + '>' + sf.rotulo + '</span></span>' +
+      '<span class="num ' + (sf.classe || 'marca') + '">' + brl(Math.abs(r.final)) + '</span>' +
+      '<span class="det">Repasse inicial <b class="v ' + si.classe + '">' + brl(Math.abs(r.inicial)) + '</b></span><span class="det" style="font-size:11px">' + v('−' + NB + brl0(r.investimento)) + ' investimento' +
+      (r.investimentoCasal != null && r.parteTrindadePct !== 100 ? ' (' + num(r.parteTrindadePct, 0) + '%)' : '') + '</span></div>' +
     '<div class="kpi"><span class="rot">Gasto família</span><span class="num">' + brl0(p.total) + '</span>' +
       (aberto ? '<span class="det">mês em aberto</span><span class="det">aguardando as faturas</span>'
         : '<span class="det"><b>' + pct(p.variacaoMedia) + '</b> vs média 12m</span><span class="det"><b>' + pct(p.variacaoAnoPassado) + '</b> vs ' + mesCurto(ap) + '</span>') + '</div>' +
+    '<div class="kpi kpi-serie"><span class="rot">Gasto família · últimos 6 meses</span>' +
+      graficoSerie(p.serie.map(function (s) { return s.total; }), prox, p.media12, p.ref, prox == null) + '</div>' +
     '<div class="kpi"><span class="rot">Guardado total</span>' +
       (p.guardadoNoMes > 0 ? '<span class="det">Com <b class="baixa">' + v('+' + brl0(p.guardadoNoMes)) + '</b> deste mês fica</span>' : '') +
       '<span class="num">' + brl0(p.guardado) + '</span></div>' +
-    '<div class="kpi largo"><span class="rot">Gasto família · últimos 6 meses</span>' +
-      graficoSerie(p.serie.map(function (s) { return s.total; }), prox, p.media12, p.ref, prox == null) + '</div>' +
     '</div>';
 }
 
@@ -408,7 +414,7 @@ function ondeSeCome(p) {
     return '<div class="oc-col' + (atual ? ' atual' : '') + '"><span class="oc-v casa' + (g !== 'casa' ? ' perde' : '') + '">' + k(m.casa) + '</span>' +
       '<span class="oc-pilha"><i class="casa' + (g !== 'casa' ? ' perde' : '') + '" style="height:' + Math.round(m.casa / maior * H) + 'px"></i>' +
       '<i class="rua' + (g !== 'rua' ? ' perde' : '') + '" style="height:' + Math.round(m.rua / maior * H) + 'px"></i></span>' +
-      '<span class="oc-v rua' + (g !== 'rua' ? ' perde' : '') + '">' + k(m.rua) + '</span><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+      '<span class="oc-v rua' + (g !== 'rua' ? ' perde' : '') + '">' + k(m.rua) + '</span><span class="gs-m">' + mesCap(MES3[m.mes - 1]) + '</span></div>';
   }).join('');
   return '<div class="card oc">' + cab('Onde se come', 'família · ' + MESES[p.ref.mes - 1].toLowerCase(), true) +
     '<div class="oc-lados">' + lado(casa, 'Em casa', 'casa') + '<span class="oc-x">×</span>' + lado(rua, 'Na rua', 'rua') + '</div>' +
@@ -450,18 +456,20 @@ function categorias(p) {
       var ms = Math.max.apply(null, g.subs.map(function (s) { return s.valor; }).concat([1]));
       S.abertosSub = S.abertosSub || {};
       h += '<div class="subs">' + graficoSerie(g.serie, g.prox, g.media, p.ref) + g.subs.map(function (s) {
-        var idS = g.nome + '|' + s.nome, abS = !!S.abertosSub[idS] && s.serie;
+        var idS = g.nome + '|' + s.nome;
+        if (!s.serie && s.serieItem) { s.serie = s.serieItem; s.semProx = true; }   // item que muda de valor (conta de luz…): abre com os meses
+        var abS = !!S.abertosSub[idS] && s.serie;
         return '<' + (s.serie ? 'button data-a="abrirSub" data-v="' + esc(idS) + '"' : 'div') + ' class="s' + (s.serie ? ' clicavel' : '') + '"><span class="nome" style="white-space:normal;overflow-wrap:anywhere;line-height:1.25">' + (s.serie ? (abS ? '▾ ' : '▸ ') : '') + esc(s.nome) + '</span>' +
           '<span class="trilho"><i style="width:' + Math.round(s.valor / ms * 100) + '%"></i></span><span>' + num(s.valor, 0) + '</span>' +
           '<span class="' + corVar(s.diferenca) + '">' + (Math.abs(s.diferenca) < 1 ? '—' : sinal(s.diferenca)) + '</span></' + (s.serie ? 'button' : 'div') + '>' +
-          (abS ? '<div class="sub-graf">' + graficoSerie(s.serie, s.prox, s.media, p.ref) + '</div>' : '');
+          (abS ? '<div class="sub-graf">' + graficoSerie(s.serie, s.prox, s.media, p.ref, s.semProx) + '</div>' : '');
       }).join('') + '<div class="rodape"><span>' + (g.porItem ? 'Itens do mês · diferença vs média' : 'Diferença vs média 12m') + '</span>' +
         '<a href="#" data-a="verLanc" data-v="' + esc(g.nome) + '" style="font-weight:600">Ver lançamentos →</a></div></div>';
     }
     return h + '</div>';
   }).join('');
   return '<div class="card tab-cat" style="gap:6px">' + cab('Categorias', 'toque para abrir') +
-    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (c) { return c.toUpperCase(); }) + '</span><span>Méd 12m</span><span>Δ</span></div>' +
+    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (c) { return c.toUpperCase(); }) + '</span><span>Méd 12m</span><span>%</span></div>' +
     linhas + '<a href="#" data-a="aba" data-v="lancamentos" style="border-top:1px solid var(--linha);padding-top:10px;font-size:13px;font-weight:600;text-align:center">Ver todos os lançamentos do mês →</a></div>';
 }
 
@@ -539,13 +547,12 @@ function graficoSerie(serie, prox, media, ref, semProx) {
   var maior = Math.max.apply(null, serie.concat([prox || 0, media || 0, 1])), H = 64;
   var col = function (val, m, cls, extra) {
     return '<div class="gs-col ' + cls + '"><span class="gs-v">' + (val >= 1000 ? num(val / 1000, 1) + 'k' : num(val, 0)) + '</span>' +
-      '<i style="height:' + Math.max(2, Math.round(val / maior * H)) + 'px">' + (extra || '') + '</i><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+      '<i style="height:' + Math.max(2, Math.round(val / maior * H)) + 'px">' + (extra || '') + '</i><span class="gs-m">' + mesCap(MES3[m.mes - 1]) + '</span></div>';
   };
   // a linha da média fica por cima de todas as barras, na altura da média (barras: 64px + rótulo do mês embaixo)
   var marca = media ? '<b class="gs-media" style="bottom:' + (Math.round(media / maior * H) + 17) + 'px"></b>' : '';
   return '<div class="gs"><div class="gs-cols" style="grid-template-columns:repeat(' + (serie.length + (semProx ? 0 : 1)) + ',minmax(0,1fr))">' + serie.map(function (v, i) { return col(v, meses[i], i === n ? 'atual' : ''); }).join('') +
-    (semProx ? '' : col(prox || 0, px, 'prox')) + marca + '</div><div class="gs-leg"><span><i class="ponto-atual"></i>' + MES3[ref.mes - 1] + ' (este mês)</span>' +
-    (semProx ? '' : '<span><i class="tracejado"></i>' + MES3[px.mes - 1] + ': só parcelas que já caem</span>') + (media ? '<span><i class="traco-media"></i>média 12m ' + brl0(media) + '</span>' : '') + '</div></div>';
+    (semProx ? '' : col(prox || 0, px, 'prox')) + marca + '</div><div class="gs-leg">' + (media ? '<span><i class="traco-media"></i>média 12m ' + brl0(media) + '</span>' : '') + '</div></div>';
 }
 function corPizza(x, i) { return /^Outras \(/.test(x.nome) ? '#9CA3AF' : CORES_PIZZA[i % CORES_PIZZA.length]; }
 /** Gráfico circular com % e valor em R$ ao lado. */
@@ -576,7 +583,7 @@ function cardComprometido(mensal, titulo) {
     var hp = Math.round(m.parcelas / maior * H), hn = Math.round((m.total - m.parcelas) / maior * H), atual = i === mensal.length - 2;
     var emK = maior >= 2000;
     return '<div class="cn-col' + (atual ? ' atual' : '') + (m.futuro ? ' futuro' : '') + '"><span class="gs-v">' + (emK ? num(m.total / 1000, 1) + 'k' : num(m.total, 0)) + '</span>' +
-      '<span class="cn-pilha"><i class="novo" style="height:' + Math.max(0, hn) + 'px"></i><i class="parc" style="height:' + Math.max(m.parcelas ? 2 : 0, hp) + 'px"></i></span><span class="gs-m">' + MES3[m.mes - 1].charAt(0).toUpperCase() + '</span></div>';
+      '<span class="cn-pilha"><i class="novo" style="height:' + Math.max(0, hn) + 'px"></i><i class="parc" style="height:' + Math.max(m.parcelas ? 2 : 0, hp) + 'px"></i></span><span class="gs-m">' + mesCap(MES3[m.mes - 1]) + '</span></div>';
   }).join('') + '</div><div class="legenda"><span><i class="parc"></i>Parcelas antigas</span><span><i class="novo"></i>Compras novas</span><span><i class="tracejado-roxo"></i>Mês que vem (só parcelas)</span></div></div>';
 }
 function cardTerminam(an) {
@@ -3244,7 +3251,7 @@ function anLinhas(A) {
   var W = 320, H = 150, x = function (m) { return 14 + (m - 1) * (W - 28) / 11; }, y = function (v) { return H - 18 - (v - lo) / Math.max(hi - lo, 1) * (H - 30); };
   var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="an-linhas" role="img" aria-label="Gasto por mês, ano contra ano">';
   for (var gv = lo; gv <= hi + 1; gv += passo) svg += '<line x1="10" x2="' + (W - 6) + '" y1="' + y(gv) + '" y2="' + y(gv) + '" stroke="var(--linha)" stroke-dasharray="3 3"/><text x="' + (W - 6) + '" y="' + (y(gv) - 3) + '" text-anchor="end" font-size="9" fill="var(--suave)">' + num(gv / 1000, 0) + ' mil</text>';
-  for (var m = 1; m <= 12; m++) svg += '<text x="' + x(m) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="9" fill="var(--suave)">' + MES3[m - 1].charAt(0).toUpperCase() + '</text>';
+  for (var m = 1; m <= 12; m++) svg += '<text x="' + x(m) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="9" fill="var(--suave)">' + mesCap(MES3[m - 1]) + '</text>';
   ser.forEach(function (s, i) {
     var cor = COR_ANOS[Math.min(anos.length - 1 - i, 2)];
     svg += '<polyline fill="none" stroke="' + cor + '" stroke-width="' + (i === anos.length - 1 ? 2.5 : 1.8) + '" stroke-linejoin="round" points="' + s.map(function (p) { return x(p.m) + ',' + y(p.v); }).join(' ') + '"/>';
@@ -3301,7 +3308,7 @@ function anDentro(A) {
   var tot = anTotal(A, M, Y, ms, f), mo = anMeses(A, Y - 1), totO = anTotal(A, M, Y - 1, mo, f);
   return '<div class="card">' + cab('Por dentro da categoria', anDeQuem() + ' · mês a mês · ' + Y + ' × ' + (Y - 1), true) +
     '<select data-c="anCat" class="seletor-largo">' + cats.map(function (x) { return '<option value="' + esc(x) + '"' + (x === c ? ' selected' : '') + '>' + esc(anNomeCat(A, x)) + '</option>'; }).join('') + '</select>' +
-    '<div class="barras-an">' + barras.map(function (b, i) { return '<div>' + (b[1] != null ? '<span class="ba" style="height:' + Math.round(b[1] / max * 100) + '%" title="' + MES3[i] + '/' + (Y - 1) + ': ' + brl0(b[1]) + '"></span>' : '') + (b[0] != null ? '<span class="by" style="height:' + Math.round(b[0] / max * 100) + '%" title="' + MES3[i] + '/' + Y + ': ' + brl0(b[0]) + '"></span>' : '') + '<small>' + MES3[i].charAt(0).toUpperCase() + '</small></div>'; }).join('') + '</div>' +
+    '<div class="barras-an">' + barras.map(function (b, i) { return '<div>' + (b[1] != null ? '<span class="ba" style="height:' + Math.round(b[1] / max * 100) + '%" title="' + MES3[i] + '/' + (Y - 1) + ': ' + brl0(b[1]) + '"></span>' : '') + (b[0] != null ? '<span class="by" style="height:' + Math.round(b[0] / max * 100) + '%" title="' + MES3[i] + '/' + Y + ': ' + brl0(b[0]) + '"></span>' : '') + '<small>' + mesCap(MES3[i]) + '</small></div>'; }).join('') + '</div>' +
     '<div class="leg-an"><span><i style="background:var(--marca)"></i>' + Y + '</span><span><i style="background:#9FE1CB"></i>' + (Y - 1) + '</span></div>' +
     '<div class="linha-valor"><span>' + anRotMeses(ms) + ' de ' + Y + '</span><b>' + brl0(tot) + ' · média ' + brl0(ms.length ? tot / ms.length : 0) + '</b></div>' +
     (mo.length ? '<div class="linha-valor"><span class="suave">' + anRotMeses(mo) + ' de ' + (Y - 1) + '</span><span class="suave">' + brl0(totO) + ' · média ' + brl0(totO / mo.length) + '</span></div>' : '') +
@@ -3311,7 +3318,7 @@ function anCalor(A) {
   var Y = A.ano, cob = A.cobertura[Y] || [], tot = anPorCat(A, Y, cob), cats = Object.keys(tot).sort(function (a, b) { return tot[b] - tot[a]; }).slice(0, 10);
   if (!cats.length) return '';
   var h = '<div class="card">' + cab('Mapa de calor', anDeQuem() + ' · as 10 maiores categorias · cor mais forte = mês mais caro (dentro da categoria)', true) + '<div class="calor"><span></span>' +
-    MES3.map(function (m) { return '<small>' + m.charAt(0).toUpperCase() + '</small>'; }).join('');
+    MES3.map(function (m) { return '<small>' + mesCap(m) + '</small>'; }).join('');
   cats.forEach(function (c) {
     var vs = []; for (var m = 1; m <= 12; m++) vs.push(cob.indexOf(m) >= 0 ? anSomaMes(A, anMat(A), Y, m, function (x) { return x === c; }) : null);
     var vv = vs.filter(function (v) { return v != null; }), mx = Math.max.apply(null, [1].concat(vv)), mn = Math.min.apply(null, vv.length ? vv : [0]);
@@ -3396,7 +3403,7 @@ function anParcelas(A) {
   if (!tot) return '';
   var h = '<div class="card">' + cab('Parcelas e comprometido para ' + (A.ano + 1), 'o que já está parcelado e cai no ano que vem · família', true) +
     '<div class="kpi-an"><div><small>Já comprometido</small><b>' + brl0(tot) + '</b></div><div><small>Em janeiro</small><b>' + brl0(P[1] || 0) + '</b></div></div>' +
-    '<div class="barras-an so">' + MES3.map(function (mm, i) { return '<div><span class="by" style="height:' + Math.round((P[i + 1] || 0) / max * 100) + '%" title="' + mm + ': ' + brl0(P[i + 1] || 0) + '"></span><small>' + mm.charAt(0).toUpperCase() + '</small></div>'; }).join('') + '</div>';
+    '<div class="barras-an so">' + MES3.map(function (mm, i) { return '<div><span class="by" style="height:' + Math.round((P[i + 1] || 0) / max * 100) + '%" title="' + mm + ': ' + brl0(P[i + 1] || 0) + '"></span><small>' + mesCap(mm) + '</small></div>'; }).join('') + '</div>';
   h += (A.parcelas || []).slice(0, 6).map(function (x) { return '<div class="linha-valor"><span>' + esc(nomeBonito(x.nome)) + ' <small class="suave">' + brl0(x.valor) + ' × ' + x.meses + ' até ' + MES3[x.ate.mes - 1] + '/' + String(x.ate.ano).slice(2) + '</small></span><span>' + brl0(x.total) + '</span></div>'; }).join('');
   return h + '<span class="suave" style="font-size:12px">XP: pela última parcela vista de cada compra. Thuany: colunas de jan e fev do ano seguinte na planilha da Thuany.</span></div>';
 }
@@ -3430,7 +3437,7 @@ function anGuardado(A) {
   ms.forEach(function (m) { max = Math.max(max, G[m], anSomaMes(A, A.fam, Y, m)); });
   return '<div class="card">' + cab('Guardado × gasto', anRotMeses(ms) + ' de ' + Y + ' · do que passou pelas mãos da família, quanto ficou guardado', true) +
     '<div class="kpi-an tres"><div><small>Guardado</small><b>' + brl0(g) + '</b></div><div><small>Gasto da família</small><b>' + brl0(t) + '</b></div><div><small>Guardado / (guardado + gasto)</small><b>' + txtPct(g / (g + t)).replace('+', '') + '</b></div></div>' +
-    '<div class="barras-an">' + ms.map(function (m) { return '<div><span class="ba gu" style="height:' + Math.round(G[m] / max * 100) + '%" title="guardado ' + brl0(G[m]) + '"></span><span class="by" style="height:' + Math.round(anSomaMes(A, A.fam, Y, m) / max * 100) + '%"></span><small>' + MES3[m - 1].charAt(0).toUpperCase() + '</small></div>'; }).join('') + '</div>' +
+    '<div class="barras-an">' + ms.map(function (m) { return '<div><span class="ba gu" style="height:' + Math.round(G[m] / max * 100) + '%" title="guardado ' + brl0(G[m]) + '"></span><span class="by" style="height:' + Math.round(anSomaMes(A, A.fam, Y, m) / max * 100) + '%"></span><small>' + mesCap(MES3[m - 1]) + '</small></div>'; }).join('') + '</div>' +
     '<div class="leg-an"><span><i style="background:#7F77DD"></i>guardado</span><span><i style="background:var(--marca)"></i>gasto da família</span></div></div>';
 }
 
