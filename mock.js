@@ -6,7 +6,7 @@
     investimentoPadrao: 4000, parteTrindadeInvest: 50, guardadoInicial: 63000, alertaVariacao: 0.10, mediaMeses: 12, compararAnoAnterior: true, luzPedirTodoMes: true,
     fixosCasa: [{ nome: 'Condomínio', valor: 850, categoria: 'DESPESAS CASA' }, { nome: 'Internet', valor: 110, categoria: 'DESPESAS CASA' },
       { nome: 'Gás', valor: 68, categoria: 'DESPESAS CASA' }, { nome: 'Netflix', valor: 20.90, categoria: 'DESPESAS CASA' },
-      { nome: 'Educação Sophie', valor: 382, categoria: 'SOPHIE - Educação' }, { nome: 'Planos de saúde', valor: 266.07, categoria: 'SAÚDE - Planos' }],
+      { nome: 'Escola', valor: 382, categoria: 'SOPHIE - Educação' }, { nome: 'Planos de saúde', valor: 266.07, categoria: 'SAÚDE - Planos' }],
     regrasAgrupamento: [{ padrao: '*SPOTIFY*', nome: 'SPOTIFY (Assinatura)' }, { padrao: '*APPLE*', nome: 'APPLE' }, { padrao: 'IFD*|IFOOD*', nome: 'IFOOD {MES}' }],
     agruparMesmoEstabelecimento: true, regrasAprendidas: [], investimentos: {}, guardadoDesde: '2026-11', grupos: {},
     categoriasPessoais: ['Barbearia', 'Lanches', 'Assinaturas', 'Compras', 'Ifood', 'Uber', 'Presentes', 'Café/Lanche', 'Cursos/Livros', 'Academia', 'Taxas'],   // nomes antigos de propósito: a demonstração testa o 'Unificar'
@@ -54,6 +54,14 @@
   xp.push({ k: 202609, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '1 de 10', categoria: 'COMPRAS' });
   xp.push({ k: 202610, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '2 de 10', categoria: 'COMPRAS' });
   xp.push({ k: 202611, linha: xp.length + 2, data: '10/09/2026', estab: 'LOJA DE MÓVEIS', nome: 'Loja de Móveis', valor: 300, parcela: '3 de 10', categoria: 'COMPRAS' });
+  // assinaturas da família (demonstração): uma subiu de preço em novembro e outra parou
+  for (var ka = 0; ka < 13; ka++) { var kk = ka < 2 ? 202511 + ka : 202601 + ka - 2;
+    xp.push({ k: kk, linha: xp.length + 2, data: '05/' + String(kk % 100).padStart(2, '0') + '/' + Math.floor(kk / 100), estab: 'SPOTIFY FAMILIA', nome: 'Spotify Família', valor: kk === 202611 ? 40.9 : 34.9, parcela: '-', categoria: 'LAZER' });
+    if (kk !== 202611) xp.push({ k: kk, linha: xp.length + 2, data: '12/' + String(kk % 100).padStart(2, '0') + '/' + Math.floor(kk / 100), estab: 'GLOBOPLAY', nome: 'Globoplay', valor: 24.9, parcela: '-', categoria: 'LAZER' }); }
+  // fora do radar (demonstração): sem categoria, categoria que não é da família e "de quem é" em branco
+  xp.push({ k: 202610, linha: xp.length + 2, data: '14/10/2026', estab: 'POSTO VAGAO', nome: '', valor: 200, parcela: '-', categoria: '' });
+  xp.push({ k: 202603, linha: xp.length + 2, data: '09/03/2026', estab: 'CESTA BASICA', nome: 'Cesta básica', valor: 150, parcela: '-', categoria: 'CESTAS' });
+  thuany.push({ ano: 2026, linha: thuany.length + 3, descricao: 'Feirinha', pessoa: '', categoria: '', valores: { 202611: 46 } });
   // mesma loja duas vezes no mês: na planilha são duas linhas, na tela aparecem juntas
   xp.push({ k: 202611, linha: xp.length + 2, data: '08/11/2026', estab: "HABIB'S", nome: "Habib's", valor: 74.5, parcela: '-', categoria: 'LAZER' });
   xp.push({ k: 202611, linha: xp.length + 2, data: '22/11/2026', estab: "HABIB'S", nome: "Habib's", valor: 85.9, parcela: '-', categoria: 'LAZER' });
@@ -86,7 +94,7 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: '0.6.3' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.0' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
@@ -205,7 +213,7 @@
       thuany.filter(function (t) { return t.valores[k] != null; }).forEach(function (t) {
         var sub = detalhes[t.descricao] || null;
         itens.push({ id: 'T' + t.linha, destino: 'THUANY', linha: t.linha, origem: 'SAN', data: '', descricao: t.descricao, original: t.descricao, valor: t.valores[k], parcela: '-',
-          categoria: t.categoria, pessoa: { Trindade: 'Família', Meu: 'Thuany', 'Mãe': 'Mãe Thuany', 'Só Trindade': 'Trindade' }[t.pessoa], subitens: sub });
+          categoria: t.categoria, pessoa: { Trindade: 'Família', Meu: 'Thuany', 'Mãe': 'Mãe Thuany', 'Só Trindade': 'Trindade' }[t.pessoa] || '', subitens: sub });
       });
       pessoal.filter(function (r) { return r.k === k; }).forEach(function (r) { itens.push({ id: 'P' + r.linha, destino: 'PESSOAL', linha: r.linha, origem: r.origem, data: r.data, descricao: r.desc, original: r.desc,
         valor: r.valor, parcela: r.parcela, categoria: r.categoria, pessoa: 'Trindade', evento: r.evento, subitens: null }); });
@@ -229,6 +237,19 @@
     }
     if (acao === 'salvarItem') { window.MOCK_ITENS = window.MOCK_ITENS || {}; MOCK_ITENS[d.chaveDet] = d.item; return demora({ ok: true }, 300); }
     if (acao === 'editarLoja') return demora({ ok: true, linhas: 3 }, 500);
+    if (acao === 'foraDoRadar') {   // demonstração: duas linhas fora do radar inventadas, mais o que a conta achar
+      var rg = regMock().reg;
+      return demora({ itens: radarDe_(rg, CATS.slice(0, 24), cfg.categoriasPessoais) }, 400);
+    }
+    if (acao === 'lojas') {
+      var dicM = [{ chave: 'CONDOM', nome: 'Condomínio', categoria: 'DESPESAS CASA' }, { chave: 'CONDOMÍNIO', nome: 'Condomínio', categoria: 'DESPESAS CASA' },
+        { chave: 'UBER *TRIP', nome: 'Uber', categoria: 'CARRO - Combustível' }, { chave: 'UBER *TRIP · 01/11', nome: 'Uber viagem', categoria: 'VIAGENS' },
+        { chave: 'RESTAURANTE FICTICIO', nome: 'Restaurante Fictício', categoria: 'RESTAURANTE' }, { chave: 'RESTAURANTE FICTICIO 89,90', nome: 'Rest. Fictício', categoria: 'COMER FORA' },
+        { chave: 'MERCADO EXEMPLO', nome: 'Mercado Exemplo', categoria: 'MERCADO' }, { chave: 'MERCADO EXEMPLO LTDA', nome: 'Mercado Exemplo', categoria: 'MERCADO' }];
+      window.MOCK_DIC = window.MOCK_DIC || dicM;
+      return demora({ grupos: lojasDe_(MOCK_DIC, xp.map(function (x) { return Object.assign({}, x, { estab: x.estab }); })), categorias: CATS.slice(0, 24) }, 400);
+    }
+    if (acao === 'juntarLojas') { (window.MOCK_DIC || []).forEach(function (e) { if (d.chaves.indexOf(e.chave) >= 0) { e.nome = d.nome; if (d.categoria) e.categoria = d.categoria; } }); return demora({ juntadas: d.chaves.length, nome: d.nome, categoria: d.categoria }, 500); }
     if (acao === 'editarLancamento') return demora({ ok: true, alcance: d.destino === 'XP' ? 'todas as compras de ' + d.chave : 'só esta linha' });
     if (acao === 'lerSantander') return demora({ vencimento: { ano: 2026, mes: 12 }, itens: [
       { origem: 'SAN', data: '03/11/2026', descricao: 'IFD*RESTAURANTE A', parcela: '-', valor: 74.77 }, { origem: 'SAN', data: '10/11/2026', descricao: 'IFD*PIZZARIA B', parcela: '-', valor: 57.73 },

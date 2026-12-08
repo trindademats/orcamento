@@ -12,7 +12,7 @@ function envioVazio() { return { csv: null, pdf: null, prints: [], nu: null, mai
 var S = {
   token: null, usuario: null, config: null, categorias: [], meses: [], painel: null,
   ref: null, aba: 'painel', visao: 'familia', abertos: {}, compSel: 0,
-  lanc: null, lancFiltro: { origem: 'Todos', pessoa: 'Todas' }, lancAberto: null,
+  lanc: null, lancFiltro: { origem: 'Todos', pessoa: 'Todas', busca: '', radar: false }, lancAberto: null,
   envio: envioVazio(), envioRef: null, rev: null, resultado: null,
   fixos: null, manual: { quemPagou: 'Trindade', pessoa: 'Família', forma: 'Dinheiro', parcelas: 1 },
   tema: lerLocal('tema') || 'auto', ocupado: null, erro: null
@@ -35,7 +35,14 @@ function corVar(v) { return v == null ? '' : v > 0 ? 'alta' : v < 0 ? 'baixa' : 
 function sentido(v) {   // repasse positivo: Thuany → Trindade; negativo (raro): Trindade → Thuany, em vermelho
   return v < 0 ? { rotulo: 'Trindade → Thuany', classe: 'alta', forte: true } : { rotulo: 'Thuany → Trindade', classe: '', forte: false };
 }
-function mesAberto(p) { var s = p.situacao; return !!(s && !s.antigo && !s.xp); }
+/** Fontes que entram no repasse e ainda não foram lançadas no mês (o repasse fica parcial). */
+function faltaRepasse(p) {
+  var s = p.situacao || {}, f = []; if (s.antigo) return '';
+  if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
+  return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
+}
+var VERSAO_SITE = '0.7.0';
+function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
 function somarMes(r, n) { var t = r.ano * 12 + (r.mes - 1) + n; return { ano: Math.floor(t / 12), mes: t % 12 + 1 }; }
@@ -133,10 +140,10 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 
 // ------------------------------------------------------------------ API
 
-var ACOES_QUE_GRAVAM = { aplicarEvento: 1, renomearPessoasThuany: 1, salvarItem: 1, salvarClassificacao: 1, renomearPessoalComPrevia: 1, unificarCategorias: 1, renomearCatThuany: 1, editarFixoDoMes: 1, salvarCatThuany: 1, definirEvento: 1, redefinir: 1, redefinirVarios: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
+var ACOES_QUE_GRAVAM = { editarLoja: 1, juntarLojas: 1, aplicarEvento: 1, renomearPessoasThuany: 1, salvarItem: 1, salvarClassificacao: 1, renomearPessoalComPrevia: 1, unificarCategorias: 1, renomearCatThuany: 1, editarFixoDoMes: 1, salvarCatThuany: 1, definirEvento: 1, redefinir: 1, redefinirVarios: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
   parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1, mudarValor: 1, separarCompraXP: 1, atualizarDados: 1 };
 function api(acao, dados) {
-  if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) limparCachePainel();
+  if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) { limparCachePainel(); S.radar = null; }
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular) && !MOCK) { clearTimeout(S.tAquecer); S.tAquecer = setTimeout(function () { api('aquecer', { ano: (S.ref || {}).ano }).catch(function () { }); }, 5000); }
   if (MOCK) return window.MockAPI(acao, dados || {});
   return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }) })
@@ -230,7 +237,7 @@ function carregarInicio(ref) {
   limparCachePainel();
   return api('inicio', ref || {}).then(function (r) {
     S.ocupado = null;
-    S.usuario = r.usuario; S.config = r.config; S.categorias = r.categorias; S.meses = r.meses;
+    S.usuario = r.usuario; S.config = r.config; baseCfg(); S.categorias = r.categorias; S.meses = r.meses;
     r.painel.tempos = Object.assign({}, r.painel.tempos, { tela: Date.now() - t0 });
     anotarTempos(r.painel, 'abrir');
     S.painel = r.painel; S.ref = r.painel.ref; S.ultimo = r.ultimoLancado; S.proximo = r.proximoAEnviar;
@@ -259,6 +266,7 @@ function trocarMesPainel(ano, mes) {
   var t0 = Date.now();
   comCarga('Calculando ' + MESES[mes - 1].toLowerCase() + '…', api('painel', { ano: ano, mes: mes, etapa: 'essencial' })).then(function (p) {
     p.tempos = Object.assign({}, p.tempos, { tela: Date.now() - t0 }); anotarTempos(p, 'essencial');
+    if (!igual(S.ref, ref)) return;   // trocou de mês de novo enquanto este carregava: não sobrescreve
     S.painel = p; S.ref = p.ref; render();
     completarPainel(ref).then(function () { prefetchAnteriores(ref); }, function () { });
   });
@@ -324,7 +332,7 @@ function telaPainel() {
   var p = S.painel;
   if (S.ref && !igual(p.ref, S.ref)) {   // o mês foi trocado em outra tela: o painel acompanha
     if (!S.ocupado) setTimeout(function () { trocarMesPainel(S.ref.ano, S.ref.mes); }, 0);
-    return topo('Orçamento Familiar', nomeMes(S.ref), seletorMesAno(S.ref)) + '<div class="carregando"><div class="roda"></div>Calculando ' + MESES[S.ref.mes - 1].toLowerCase() + '…</div>';
+    return topo('Orçamento Familiar', nomeMes(S.ref), seletorMesAno(S.ref)) + esqueleto('painel', 'Calculando ' + MESES[S.ref.mes - 1].toLowerCase() + '…');
   }
   if (S.modoPainel === 'ano') return telaAnual(topo('Orçamento Familiar', String(S.anoSel), seletorMesAno(p.ref)));
   var h = topo('Orçamento Familiar', nomeMes(p.ref), seletorMesAno(p.ref));
@@ -342,9 +350,9 @@ function telaPainel() {
   var chipsEv = p.semEventos ? '<div class="chips peq"><button class="chip ' + (!S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="0">Mês com os eventos</button><button class="chip ' + (S.eventosSeparados ? 'ativo' : '') + '" data-a="eventosSep" data-v="1">Eventos separados</button></div>' : '';
   var an = p.analise;
   return h + kpis(pv) + chipsEv + alertaParcelasPainel(p) + '<div class="grade"><div>' + oQueMudou(pv) + categorias(pv) +
-    pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase()) + ondeSeCome(p) +
+    pizza(pv.grupos.map(function (g) { return { nome: g.nome, valor: g.valor }; }), 'Para onde foi o dinheiro', 'família · ' + MESES[p.ref.mes - 1].toLowerCase() + ' · toque para ver os lançamentos', true) + ondeSeCome(p) +
     cardEventos(p.eventos, 'fam') + cardRanking(an, 'família · últimos 12 meses') + '</div><div>' +
-    (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + repasse(p) + '</div></div>';
+    (an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '') + cardTerminam(an) + compromissos(p) + cardAssinaturas(p) + repasse(p) + '</div></div>';
 }
 
 /** Parcelas com problema neste mês (repetida, faltando, fora de ordem, parou). Some quando não há nada. */
@@ -377,27 +385,167 @@ function situacaoArquivos(p) {
   return '<div class="arquivos">' + botoes + (falta ? '<span class="suave" style="font-size:12px">' + (falta === 1 ? 'falta 1 item' : 'faltam ' + falta + ' itens') + '</span>' : '') + '</div>';
 }
 
-function kpis(p) {
-  var ap = somarMes(p.ref, -12), aberto = mesAberto(p);
-  // série: os 6 meses + o mês que vem (só parcelas que já caem) + a linha da média de 12 meses, como nas categorias
-  var men = p.analise && p.analise.mensal, ult = men && men.length ? men[men.length - 1] : null;
-  var prox = ult && ult.futuro ? ult.total : null;
-  var r = p.repasse, sf = sentido(r.final), si = sentido(r.inicial);
-  return '<div class="kpis">' +
-    '<div class="kpi"><span class="rot"><span>Repasse do mês</span><span class="' + sf.classe + '"' + (sf.forte ? ' style="font-weight:800"' : '') + '>' + sf.rotulo + '</span></span>' +
-      '<span class="num ' + (sf.classe || 'marca') + '">' + brl(Math.abs(r.final)) + '</span>' +
-      '<span class="det">Repasse inicial <b class="v ' + si.classe + '">' + brl(Math.abs(r.inicial)) + '</b></span><span class="det" style="font-size:11px">' + v('−' + NB + brl0(r.investimento)) + ' investimento' +
-      (r.investimentoCasal != null && r.parteTrindadePct !== 100 ? ' (' + num(r.parteTrindadePct, 0) + '%)' : '') + '</span></div>' +
-    '<div class="kpi"><span class="rot">Gasto família</span><span class="num">' + brl0(p.total) + '</span>' +
-      (aberto ? '<span class="det">mês em aberto</span><span class="det">aguardando as faturas</span>'
-        : '<span class="det"><b>' + pct(p.variacaoMedia) + '</b> vs média 12m</span><span class="det"><b>' + pct(p.variacaoAnoPassado) + '</b> vs ' + mesCurto(ap) + '</span>') + '</div>' +
-    '<div class="kpi kpi-serie"><span class="rot">Gasto família · últimos 6 meses</span>' +
-      graficoSerie(p.serie.map(function (s) { return s.total; }), prox, p.media12, p.ref, prox == null) + '</div>' +
-    '<div class="kpi"><span class="rot">Guardado total</span>' +
-      (p.guardadoNoMes > 0 ? '<span class="det">Com <b class="baixa">' + v('+' + brl0(p.guardadoNoMes)) + '</b> deste mês fica</span>' : '') +
-      '<span class="num">' + brl0(p.guardado) + '</span></div>' +
-    '</div>';
+/** Fora do radar: agrupado por mês, do mais novo para o mais antigo; tocar abre o editor no mês da compra. */
+function telaRadar(itens, busca) {
+  var q = norm(busca || ''), lista = itens.filter(function (i) { return !q || norm([i.descricao, i.original, i.categoria, i.selos.join(' ')].join(' ')).indexOf(q) >= 0; });
+  var h = '<div class="info" style="font-size:12.5px;line-height:1.45">Lançamentos de todos os meses que ficam de fora de alguma conta (rateio, total do painel ou categoria). Toque para corrigir.</div>';
+  if (!lista.length) return h + '<div class="card"><span class="suave">Nada fora do radar.</span></div>';
+  var por = {}, ordem = [];
+  lista.forEach(function (i) { var k = i.ano * 100 + i.mes; if (!por[k]) { por[k] = []; ordem.push(k); } por[k].push(i); });
+  ordem.sort(function (a, b) { return b - a; });
+  var orig = { XP: 'XP', THUANY: 'Planilha da Thuany', PESSOAL: 'Pessoal Trindade' };
+  return h + ordem.map(function (k) {
+    var r = { ano: Math.floor(k / 100), mes: k % 100 };
+    return '<div class="card">' + cab(nomeMes(r), plural(por[k].length, 'lançamento', 'lançamentos'), true) +
+      por[k].map(function (i) {
+        return '<button class="item clicavel radar-it" data-a="abrirRadar" data-v="' + [r.ano, r.mes, i.destino, i.anoAba || r.ano, i.linha].join('|') + '"><div class="meio"><b>' + esc(i.descricao) + '</b>' +
+          '<small>' + orig[i.destino] + (i.categoria ? ' · ' + esc(i.categoria) : '') + '</small><span class="selos">' + i.selos.map(function (s) { return '<span class="selo-radar">' + esc(s) + '</span>'; }).join('') + '</span></div>' +
+          '<span class="valor">' + brl(i.valor) + '</span></button>';
+      }).join('') + '</div>';
+  }).join('');
 }
+function MOCK_SEM_RADAR() { return false; }
+/** O mês do calendário (o mês em aberto também aparece na lista do painel). */
+function mesDeHoje() { var d = new Date(); return { ano: d.getFullYear(), mes: d.getMonth() + 1 }; }
+/** Esqueleto enquanto carrega: o formato da tela aparece na hora, com o aviso do que está sendo feito. */
+function esqueleto(tipo, msg) {
+  var b = function (h, w) { return '<i class="sk" style="height:' + h + 'px;width:' + (w || 100) + '%"></i>'; };
+  var c = tipo === 'painel'
+    ? '<div class="sk-card">' + b(12, 45) + b(28, 60) + b(12, 70) + b(92) + '</div><div class="sk-card">' + b(12, 40) + b(28, 50) + b(92) + '</div><div class="sk-card">' + b(14, 50) + b(10) + b(10) + b(10, 80) + '</div>'
+    : '<div class="sk-card">' + [1, 2, 3, 4, 5, 6].map(function () { return '<div class="sk-lin">' + b(36, 12) + '<span>' + b(12, 70) + b(10, 45) + '</span>' + b(14, 18) + '</div>'; }).join('') + '</div>';
+  return '<div class="esqueleto" aria-busy="true"><span class="suave sk-msg"><span class="roda mini"></span>' + esc(msg || 'Carregando…') + '</span>' + c + '</div>';
+}
+
+/** Mesma chave do servidor (chaveItem_): loja sem sufixos e sem o nome do mês. */
+function chaveItemCli(d) {
+  var t = String(d || '').replace(/\s*·\s*(\d{2}\/\d{2}|linha \d+)(\s*\(\d+\))?\s*$/i, '').replace(/\s*\d{1,2}\s*x\s*\([^)]*\)\s*$/i, '');
+  t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+  return t.replace(/\b(JANEIRO|FEVEREIRO|MARCO|ABRIL|MAIO|JUNHO|JULHO|AGOSTO|SETEMBRO|OUTUBRO|NOVEMBRO|DEZEMBRO|JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)\b\/?(\d{2,4})?/g, '').replace(/\s+/g, ' ').trim();
+}
+function assinaturaDe(i) {
+  var a = S.painel && S.painel.assinaturas; if (!a) return null;
+  var c1 = chaveItemCli(i.descricao), c2 = chaveItemCli(i.original);
+  return a.itens.filter(function (x) { var k = chaveItemCli(x.chave); return k === c1 || k === c2; })[0] || null;
+}
+/** No editor: o histórico da assinatura (últimos 6 meses). */
+function linhaAssinatura(i) {
+  var a = assinaturaDe(i); if (!a) return '';
+  var h = a.historico.slice(-6).map(function (m) { return MES3[m.mes - 1].toLowerCase() + ' ' + (m.valor != null ? num(m.valor, 2) : '—'); }).join(' · ');
+  return '<div class="info" style="font-size:12.5px;margin-top:6px"><b>Assinatura</b> · ' + h + (a.avisos.length ? ' · <span style="color:var(--aviso);font-weight:700">' + a.avisos.join(', ') + '</span>' : '') + '</div>';
+}
+/** Painel Família: assinaturas (fechado; abre com a lista e os avisos). */
+function cardAssinaturas(p) {
+  var a = p.assinaturas; if (!a || !a.itens.length) return '';
+  var ab = !!S.abertos.__ass, nAv = a.itens.filter(function (x) { return x.avisos.length; }).length;
+  var h = '<div class="card"><button class="lin-card" data-a="abrirGrupo" data-v="__ass" aria-expanded="' + ab + '">' +
+    cab('Assinaturas', plural(a.itens.length, 'cobrança que se repete', 'cobranças que se repetem') + ' todo mês · ' + brl0(a.total) + ' neste mês' + (nAv ? ' · <span style="color:var(--aviso);font-weight:700">' + plural(nAv, 'aviso', 'avisos') + '</span>' : ''), true) +
+    '<span class="suave">' + (ab ? '▾' : '▸') + '</span></button>';
+  if (ab) h += a.itens.map(function (x) {
+    return '<div class="linha-valor ass"><span>' + esc(x.nome) + (x.avisos.length ? ' ' + x.avisos.map(function (t) { return '<span class="selo-radar">' + esc(t) + '</span>'; }).join(' ') : '') +
+      (x.anterior != null && x.valor != null && Math.abs(x.valor - x.anterior) >= 0.5 ? '<small class="suave"> · antes ' + brl(x.anterior) + '</small>' : '') + '</span><span>' + (x.valor != null ? brl(x.valor) : '<small class="suave">não veio</small>') + '</span></div>';
+  }).join('');
+  return h + '</div>';
+}
+
+/** Ajustes › Lojas: grupos do dicionário da XP que são a mesma loja; "Juntar" deixa todos com o nome e a categoria escolhidos. */
+function telaLojas() {
+  var h = topo('Ajustes', 'Lojas', '<button class="chip" data-a="fecharLojas">‹ Ajustes</button>');
+  if (!S.lojas && S.falhou.lojas) return h + telaFalhou('lojas');
+  if (!S.lojas) { if (!S.ocupado) carregarUmaVez('lojas', 'Lendo as lojas…', function () { return api('lojas', {}); }, function (x) { S.lojas = x; }); return h + '<div class="carregando"><div class="roda"></div>Lendo as lojas…</div>'; }
+  if (S.ocupado) return h + caixaCarga();
+  var f = S.lojasFiltro || 'conflito', gs = S.lojas.grupos;
+  var n = { conflito: gs.filter(function (g) { return g.conflito; }).length, todas: gs.length, separadas: gs.filter(function (g) { return g.separadas; }).length };
+  h += caixaErro() + '<div class="chips peq rolar">' + [['conflito', 'Com conflito'], ['todas', 'Todas'], ['separadas', 'Compras separadas']].map(function (o) {
+    return '<button class="chip ' + (f === o[0] ? 'ativo' : '') + '" data-a="filtroLojas" data-v="' + o[0] + '">' + o[1] + ' · ' + n[o[0]] + '</button>'; }).join('') + '</div>';
+  var lista = gs.filter(function (g) { return f === 'todas' || S.lojaOk === g.id || (f === 'conflito' ? g.conflito : g.separadas); });
+  if (!lista.length) return h + '<div class="card"><span class="suave">' + (f === 'conflito' ? 'Nenhuma loja com nomes ou categorias diferentes.' : 'Nada aqui.') + '</span></div>';
+  var cats = (S.lojas.categorias || S.categorias || []).concat(['PESSOAL', 'PESSOAL THUANY']);
+  return h + lista.map(function (g, gi) {
+    var id = gs.indexOf(g), ok = S.lojaOk === g.id;
+    return '<div class="card loja"><div class="cab esq"><b>' + esc(g.nome) + '</b><span>' + plural(g.entradas.length, 'jeito de aparecer', 'jeitos de aparecer') + ' na fatura' + (g.conflito ? ' · <span style="color:var(--aviso);font-weight:700">nomes ou categorias diferentes</span>' : '') + '</span></div>' +
+      g.entradas.map(function (e) {
+        return '<div class="loja-ent"><code>' + esc(e.chave) + '</code><span>' + esc(e.nome || '(sem nome)') + ' · ' + esc(rotuloCat(e.categoria) || e.categoria || 'sem categoria') + (e.ultimo ? ' · última em ' + mesCurto(e.ultimo) : '') + '</span></div>';
+      }).join('') +
+      '<div class="loja-junta"><label class="campo">Nome<input id="lj-nome-' + id + '" value="' + esc(g.nome) + '"></label>' +
+      '<label class="campo">Categoria<select id="lj-cat-' + id + '">' + cats.map(function (c) { return '<option value="' + esc(c) + '"' + (c === g.categoria ? ' selected' : '') + '>' + esc(rotuloCat(c) || c) + '</option>'; }).join('') + '</select></label>' +
+      '<button class="botao peq" data-a="juntarLojas" data-v="' + id + '">Juntar</button>' + (ok ? '<span class="ok" style="font-size:12.5px">✓ Juntadas</span>' : '') + '</div></div>';
+  }).join('');
+}
+
+// ------------------------------------------------------------------ quadros de cima do painel (0.7.0)
+var BX_H = 92;
+function kRot(x) { x = Math.abs(x); return x >= 1000 ? num(x / 1000, 1) + 'k' : num(x, 0); }
+/** Barras de 13–14 meses com rolagem: cols = [{ v, rot, cls, pilha? }]; media = linha tracejada. */
+function barrasMeses(cols, media, id) {
+  var maior = Math.max.apply(null, cols.map(function (c) { return c.total != null ? c.total : Math.abs(c.v || 0); }).concat([media || 0, 1]));
+  var alt = function (x) { return Math.max(3, Math.round(Math.abs(x) / maior * BX_H)); };
+  var h = cols.map(function (c) {
+    var corpo;
+    if (c.v == null && !c.pilha) corpo = '<span class="v">—</span>';
+    else if (c.pilha) {
+      var tot = c.pilha.reduce(function (s, p) { return s + p.v; }, 0), hp = alt(tot);
+      corpo = '<span class="v" style="bottom:' + (hp + 2) + 'px">' + kRot(tot) + '</span><span class="pilha" style="height:' + hp + 'px">' +
+        c.pilha.slice().reverse().map(function (p) { return p.v > 0 ? '<i class="' + p.cls + '" style="flex:' + p.v + '"></i>' : ''; }).join('') + '</span>';
+    } else corpo = '<span class="v" style="bottom:' + (alt(c.v) + 2) + 'px">' + kRot(c.v) + '</span><i style="height:' + alt(c.v) + 'px"></i>';
+    return '<div class="c ' + (c.cls || '') + '"><span class="area">' + corpo + '</span><span class="m">' + c.rot + '</span></div>';
+  }).join('');
+  var med = media ? '<b class="med" style="top:' + (BX_H - Math.round(media / maior * BX_H)) + 'px"></b>' : '';
+  return '<div class="bx" data-fim="1"><div class="gr">' + h + med + '</div></div>';
+}
+function legIcone(estilo) { return '<i style="' + estilo + '"></i>'; }
+
+/** Quadro 1: repasse do mês + guardado total, com o repasse dos últimos 13 meses. */
+function quadroRepasse(p) {
+  var r = p.repasse, sf = sentido(r.final), fr = faltaRepasse(p), f = p.repasseFeito, ap = somarMes(p.ref, -12);
+  var cor = r.final < 0 ? 'var(--repasse-th)' : 'var(--marca)';
+  var serie = p.serieRepasse || [];
+  var cols = serie.map(function (m, i) {
+    var val = m.feito != null ? m.feito : m.valor, ult = i === serie.length - 1;
+    var cls = val == null ? 'vazio' : (val < 0 ? 'rep-th' : 'rep-t') + (i === 0 ? ' ano' : '') + (ult ? ' atual' : ' passado');
+    return { v: val, rot: mesCap(MES3[m.mes - 1]), cls: cls };
+  });
+  var guard = '<div class="kq-guard"><div><span class="rot">Guardado total</span>' +
+    (p.guardadoNoMes > 0 ? '<span class="det">Com <b class="baixa">' + v('+' + brl0(p.guardadoNoMes)) + '</b> deste mês fica</span>' : '') + '</div>' +
+    '<div class="grande g2">' + brl0(p.guardado) + '</div></div>';
+  return '<div class="kq">' +
+    '<span class="rot">Repasse do mês · <span style="color:' + cor + ';font-weight:700">' + sf.rotulo + '</span></span>' +
+    '<div class="grande" style="color:' + cor + '">' + brl(Math.abs(r.final)) + '</div>' +
+    '<div class="det">inicial ' + v(brl(Math.abs(r.inicial))) + ' ' + v('−' + NB + brl0(r.investimento)) + ' investimento' + (r.parteTrindadePct !== 100 ? ' (' + num(r.parteTrindadePct, 0) + '%)' : '') + '</div>' +
+    (fr ? '<span class="selo-parcial" style="display:inline-block;margin-top:6px">' + fr + '</span>' : '') + guard +
+    (cols.length ? barrasMeses(cols) : '') +
+    '<div class="leg"><span>' + legIcone('background:var(--marca)') + 'Thuany → Trindade</span><span>' + legIcone('background:var(--repasse-th)') + 'Trindade → Thuany</span><span>' + legIcone('outline:2px solid var(--marca);outline-offset:-2px') + mesCurto(ap) + '</span></div>' +
+    '<div class="kq-pe">' + (f ? '<span class="ok">✓ Repasse feito' + (f.data ? ' em ' + esc(f.data) : '') + ' · ' + brl(f.valor) + '</span><a href="#" data-a="registrarRepasse">Alterar ›</a>'
+      : '<a href="#" data-a="registrarRepasse">Registrar repasse feito ›</a>') + '</div></div>';
+}
+
+/** Quadro 2: gasto da família, 14 meses (o mesmo mês do ano passado até o próximo, que mostra o que já é certo). */
+function quadroGasto(p) {
+  var ap = somarMes(p.ref, -12), px = somarMes(p.ref, 1), pr = p.projecao, aberto = !!pr, pc = p.proximoCerto;
+  var serie = p.serieLonga || (p.serie || []).map(function (s) { return s; });
+  var cols = serie.map(function (m, i) {
+    var ult = i === serie.length - 1;
+    if (ult && aberto) return { total: pr.total, rot: mesCap(MES3[m.mes - 1]), cls: 'atual', pilha: [{ v: pr.lancado, cls: 'lan' }, { v: pr.jaCerto, cls: 'certo' }, { v: pr.ritmo, cls: 'ritmo' }] };
+    return { v: m.total, rot: mesCap(MES3[m.mes - 1]), cls: i === 0 && serie.length >= 13 ? 'ano' : ult ? 'atual' : '' };
+  });
+  if (pc && pc.valor > 0) cols.push({ v: pc.valor, rot: mesCap(MES3[px.mes - 1]), cls: 'prox' });
+  var chip = function (x, txt) { return x == null ? '' : '<span class="chip-var ' + corVar(x) + '">' + pct(x) + ' ' + txt + '</span>'; };
+  var base = aberto ? pr.total : p.total;
+  var vm = p.media12 ? (base - p.media12) / p.media12 : null, va = p.totalAnoPassado ? (base - p.totalAnoPassado) / p.totalAnoPassado : null;
+  var h = '<div class="kq"><span class="rot">Gasto família · ' + MESES[p.ref.mes - 1].toLowerCase() + (aberto ? ' (em aberto)' : '') + '</span>' +
+    '<div class="grande">' + brl0(p.total) + (aberto ? ' <small class="suave" style="font-size:14px;font-weight:600">até agora</small>' : '') + '</div>' +
+    (aberto ? '<div class="det">projeção do mês <b style="color:var(--texto)">' + brl0(pr.total) + '</b></div>' : '') +
+    '<div class="chips-v">' + chip(vm, (aberto ? 'projeção ' : '') + 'vs média 12m') + chip(va, 'vs ' + mesCurto(ap)) +
+      (pc && pc.valor > 0 ? '<span class="chip-var neutro">' + MES3[px.mes - 1].toLowerCase() + ' já tem ' + brl0(pc.valor) + '</span>' : '') + '</div>' +
+    barrasMeses(cols, p.media12) +
+    '<div class="leg">' + (aberto ? '<span>' + legIcone('background:var(--marca)') + 'lançado</span><span>' + legIcone('background:color-mix(in srgb,var(--marca) 45%,transparent)') + 'já certo (parcelas e fixas)</span><span>' + legIcone('background:repeating-linear-gradient(45deg,var(--marca) 0 2px,transparent 2px 5px)') + 'ritmo de costume</span>' : '') +
+      '<span>' + legIcone('outline:2px solid var(--marca);outline-offset:-2px') + mesCurto(ap) + '</span>' +
+      (pc && pc.valor > 0 ? '<span>' + legIcone('outline:1.5px dashed var(--marca);outline-offset:-1.5px') + MES3[px.mes - 1].toLowerCase() + ': já certo (parcelas e contas fixas)</span>' : '') +
+      (p.media12 ? '<span>' + legIcone('border-top:2px dashed var(--media);height:0;border-radius:0;width:14px') + 'média 12m ' + brl0(p.media12) + '</span>' : '') + '</div></div>';
+  return h;
+}
+function kpis(p) { return '<div class="kqs">' + quadroRepasse(p) + quadroGasto(p) + '</div>'; }
+/** Gráficos com rolagem abrem mostrando o mês atual (a ponta da direita). */
+function rolarBarras(raiz) { Array.prototype.forEach.call(raiz.querySelectorAll('.bx[data-fim]'), function (b) { b.scrollLeft = b.scrollWidth; }); }
 
 /** Onde se come: em casa (iFood + Supermercado) × na rua (Sair pra comer). No gráfico, quem gastou menos no mês fica apagado. */
 function ondeSeCome(p) {
@@ -477,7 +625,8 @@ function repasse(p) {
   var r = p.repasse;
   var lv = function (a, b) { return '<div class="linha-valor"><span>' + a + '</span><span>' + b + '</span></div>'; };
   var sf = sentido(r.final), si = sentido(r.inicial);
-  return '<div class="card">' + cab('Repasse do mês', '<span class="' + sf.classe + '"' + (sf.forte ? ' style="font-weight:800"' : '') + '>' + sf.rotulo + '</span>', true) +
+  var frC = faltaRepasse(p);
+  return '<div class="card">' + cab('Repasse do mês', '<span class="' + sf.classe + '"' + (sf.forte ? ' style="font-weight:800"' : '') + '>' + sf.rotulo + '</span>', true) + (frC ? '<span class="selo-parcial grande">' + frC + ' · o valor ainda vai mudar</span>' : '') +
     lv('Família no XP', brl(r.familiaXP)) + lv('Família no Santander', '−' + NB + brl(r.familiaSantander)) +
     lv('Diferença ÷ 2', brl((r.familiaXP - r.familiaSantander) / 2)) + lv('Pessoal Thuany no XP', '+' + NB + brl(r.pessoalThuanyXP)) +
     (r.soTrindade ? lv('Só Trindade, pago pela Thuany', '−' + NB + brl(r.soTrindade)) : '') +
@@ -556,7 +705,7 @@ function graficoSerie(serie, prox, media, ref, semProx) {
 }
 function corPizza(x, i) { return /^Outras \(/.test(x.nome) ? '#9CA3AF' : CORES_PIZZA[i % CORES_PIZZA.length]; }
 /** Gráfico circular com % e valor em R$ ao lado. */
-function pizza(lista, titulo, sub) {
+function pizza(lista, titulo, sub, clicavel) {   // clicavel: tocar numa fatia mostra os lançamentos daquela categoria
   var itens = lista.filter(function (x) { return x.valor > 0; }).sort(function (a, b) { return b.valor - a.valor; });
   if (!itens.length) return '';
   if (itens.length > 9) { var resto = itens.slice(8); itens = itens.slice(0, 8).concat([{ nome: 'Outras (' + resto.length + ')', valor: soma(resto) }]); }
@@ -567,12 +716,14 @@ function pizza(lista, titulo, sub) {
     var d = itens.length === 1 ? 'M ' + p(R, 0) + ' A ' + R + ' ' + R + ' 0 1 1 ' + p(R, Math.PI) + ' A ' + R + ' ' + R + ' 0 1 1 ' + p(R, 0) + ' M ' + p(r, 0) + ' A ' + r + ' ' + r + ' 0 1 0 ' + p(r, Math.PI) + ' A ' + r + ' ' + r + ' 0 1 0 ' + p(r, 0)
       : 'M ' + p(R, a0) + ' A ' + R + ' ' + R + ' 0 ' + larga + ' 1 ' + p(R, a1) + ' L ' + p(r, a1) + ' A ' + r + ' ' + r + ' 0 ' + larga + ' 0 ' + p(r, a0) + ' Z';
     a0 = a1;
-    return '<path d="' + d + '" fill="' + corPizza(x, i) + '" fill-rule="evenodd"></path>';
+    var lk = clicavel && !/^Outras \(/.test(x.nome);
+    return '<path d="' + d + '" fill="' + corPizza(x, i) + '" fill-rule="evenodd"' + (lk ? ' data-a="verLanc" data-v="' + esc(x.nome) + '" style="cursor:pointer"' : '') + '></path>';
   }).join('');
   return '<div class="card">' + cab(titulo, sub || '', true) + '<div class="pizza"><svg viewBox="0 0 120 120" role="img" aria-label="' + esc(titulo) + '">' + fatias +
     '<text x="60" y="58" text-anchor="middle" class="pz-t">' + brl0(tot) + '</text><text x="60" y="72" text-anchor="middle" class="pz-s">total</text></svg>' +
     '<div class="pz-leg">' + itens.map(function (x, i) {
-      return '<div><i style="background:' + corPizza(x, i) + '"></i><span class="pz-n">' + esc(rotuloCat(x.nome) || x.nome) + '</span><b>' + Math.round(x.valor / tot * 100) + '%</b><span class="pz-v">' + brl0(x.valor) + '</span></div>';
+      var lk = clicavel && !/^Outras \(/.test(x.nome);
+      return '<' + (lk ? 'button class="pz-lk" data-a="verLanc" data-v="' + esc(x.nome) + '"' : 'div') + '><i style="background:' + corPizza(x, i) + '"></i><span class="pz-n">' + esc(rotuloCat(x.nome) || x.nome) + '</span><b>' + Math.round(x.valor / tot * 100) + '%</b><span class="pz-v">' + brl0(x.valor) + (lk ? ' ›' : '') + '</span></' + (lk ? 'button' : 'div') + '>';
     }).join('') + '</div></div></div>';
 }
 /** Barras do mês divididas: parcelas de compras antigas × compras novas (o último é o mês seguinte, só parcelas). */
@@ -615,7 +766,8 @@ function pessoalTrindade(p) {
   // com "eventos separados", o mês mostra só o dia a dia e as viagens ficam no quadro de eventos
   var cats = pt.categorias.map(function (c) {
     var itens = separar ? c.itens.filter(function (i) { return !i.evento; }) : c.itens;
-    return { nome: c.nome, media: c.media, itens: itens, valor: soma(itens), serie: c.serie, prox: c.prox };
+    return { nome: c.nome, media: c.media, itens: itens, valor: soma(itens), serie: c.serie, prox: c.prox,
+      subs: c.subs ? c.subs.map(function (sb) { var it = separar ? (sb.itens || []).filter(function (i) { return !i.evento; }) : sb.itens; return Object.assign({}, sb, { itens: it, valor: it ? soma(it) : sb.valor }); }) : null };
   }).filter(function (c) { return c.valor > 0 || c.media; }).sort(function (a, b) { return b.valor - a.valor; });
   var total = soma(cats), maior = Math.max.apply(null, cats.map(function (c) { return Math.max(c.valor, c.media || 0); }).concat([1]));
   var h = '<div class="kpis"><div class="kpi"><span class="rot">Gasto pessoal · Trindade</span><span class="num">' + brl(total) + '</span>' +
@@ -843,16 +995,24 @@ function origemFiltro(i) { return { XP: 'XP', SAN: 'Santander', DEB: 'Débito', 
 function telaLancamentos() {
   var h = topo('Lançamentos', nomeMes(S.ref), seletorMes('mesLanc', S.ref));
   if (!S.lanc && S.falhou.lanc) return h + telaFalhou('lanc');
-  if (!S.lanc && !S.ocupado) { var rl = S.ref; carregarUmaVez('lanc', 'Lendo os lançamentos…', function () { return api('lancamentos', { ano: rl.ano, mes: rl.mes }); }, function (x) { S.lanc = x; aplicarPendentesNaLista(); }); return h + '<div class="carregando"><div class="roda"></div>Lendo os lançamentos…</div>'; }
+  if (!S.lanc && !S.ocupado) { var rl = S.ref; carregarUmaVez('lanc', 'Lendo os lançamentos…', function () { return api('lancamentos', { ano: rl.ano, mes: rl.mes }); }, function (x) { S.lanc = x; aplicarPendentesNaLista(); if (S.voltarRolagem != null) { var y = S.voltarRolagem; S.voltarRolagem = null; setTimeout(function () { window.scrollTo(0, y); }, 0); } }); return h + esqueleto('lista', 'Lendo os lançamentos…'); }
   if (S.ocupado) return h + caixaCarga();
   var f = S.lancFiltro;
   h += caixaErro();
-  h += '<div class="chips peq rolar">' + ['Todos', 'XP', 'Santander', 'Débito', 'Nubank', 'Manual'].map(function (o) {
+  if (!f.radar) h += '<div class="chips peq rolar">' + ['Todos', 'XP', 'Santander', 'Débito', 'Nubank', 'Manual'].map(function (o) {
     return '<button class="chip ' + (f.origem === o ? 'ativo' : '') + '" data-a="filtroOrigem" data-v="' + o + '">' + o + '</button>'; }).join('') + '</div>';
-  h += '<div class="chips peq rolar">' + ['Todas', 'Família', 'Trindade', 'Thuany', 'Mãe Thuany'].map(function (o) {
+  if (!f.radar) h += '<div class="chips peq rolar">' + ['Todas', 'Família', 'Trindade', 'Thuany', 'Mãe Thuany'].map(function (o) {
     return '<button class="chip ' + (f.pessoa === o ? 'ativo' : '') + '" data-a="filtroPessoa" data-v="' + o + '">' + (o === 'Todas' ? 'Todas as pessoas' : o) + '</button>'; }).join('') + '</div>';
+  // busca + "Fora do radar" (lançamentos de todos os meses que o app não consegue contar direito)
+  if (!S.radar && !S.radarCarregando && !MOCK_SEM_RADAR()) { S.radarCarregando = true; api('foraDoRadar', {}).then(function (r) { S.radar = r; S.radarCarregando = false; if (S.aba === 'lancamentos') render(); }, function () { S.radarCarregando = false; }); }
+  var nRadar = S.radar ? S.radar.itens.length : null;
+  h += '<div class="busca-linha"><input id="lanc-busca" type="search" data-d="lancBusca" placeholder="Buscar loja, categoria ou valor" value="' + esc(f.busca || '') + '" aria-label="Buscar">' +
+    (nRadar ? '<button class="chip radar ' + (f.radar ? 'ativo' : '') + '" data-a="filtroRadar">⚠ Fora do radar · ' + nRadar + '</button>' : '') + '</div>';
+  if (f.radar && S.radar) return h + telaRadar(S.radar.itens, f.busca);
   if (f.grupo) h += '<div class="aviso">Mostrando só <b>' + esc(f.grupo) + '</b>. <a href="#" data-a="limparGrupo">Mostrar tudo</a></div>';
+  var qb = norm(f.busca || '');
   var itens = S.lanc.itens.filter(function (i) {
+    if (qb && norm([i.descricao, i.original, i.categoria, i.catPessoal, i.item, num(i.valor, 2), i.pessoa].join(' ')).indexOf(qb) < 0) return false;
     if (f.origem !== 'Todos' && origemFiltro(i) !== f.origem) return false;
     if (f.pessoa !== 'Todas' && i.pessoa !== f.pessoa) return false;
     if (f.grupo && grupoDaCategoria(i.categoria) !== f.grupo) return false;
@@ -861,7 +1021,7 @@ function telaLancamentos() {
   var aRev = S.lanc.aRevisar || [];
   if (aRev.length) h += '<div class="card a-revisar"><div class="cab"><h3>A revisar</h3><span class="suave">vieram do envio de outro mês · entram na revisão deste mês · ainda não somam</span></div>' +
     aRev.map(function (t) { return '<div class="item">' + seloItem(t) + '<div class="meio"><b>' + esc(t.descricao) + '</b><small>' + esc(String(t.data).slice(0, 5)) + ' · veio do envio de ' + esc(t.trazidoDe || '') + '</small></div><span class="valor">' + brl(t.valor) + '</span></div>'; }).join('') + '</div>';
-  h += '<div class="linha-valor"><span>' + itens.length + ' lançamentos · toque para ver detalhes</span><b>' + brl(soma(itens)) + '</b></div>';
+  h += '<div class="linha-valor"><span>' + plural(itens.length, 'lançamento', 'lançamentos') + ' · toque para ver detalhes</span><b>' + brl(soma(itens)) + '</b></div>';
   h += '<button class="botao sec peq" style="align-self:flex-start" data-a="desfazer">↶ Desfazer último lançamento</button>';
   var blocos = {}, ordem = [];
   // mesma loja no mês: um grupo só na tela (na planilha cada compra é uma linha)
@@ -967,24 +1127,26 @@ function catDoEditar(e) {
 function refEd(i) { var r = i.mes ? { ano: i.ano, mes: i.mes } : (S.painel && S.painel.ref) || S.ref; return [i.destino, i.ano, i.linha, r.ano, r.mes].join('|'); }
 /** Regra aprendida: pedaço do nome → de quem é + categoria (vale para XP, Nubank e planilha da Thuany). */
 function formRegraAprendida(idx) {
-  var g = idx == null ? { padrao: '', pessoa: 'Família', categoria: '' } : S.config.regrasAprendidas[idx];
+  var g = regraCli(idx == null ? { padrao: '', pessoa: 'Família', categoria: '' } : S.config.regrasAprendidas[idx]);
   var pes = S.raPessoa || g.pessoa, txt = String(g.padrao || '').replace(/^\*|\*$/g, '');
   var qc = pes === 'Família' ? 'Família' : pes === 'Trindade' ? 'Trindade' : pes === 'Thuany' ? 'Thuany' : null;
   folha('<h3>' + (idx == null ? 'Nova regra' : 'Editar regra') + '</h3>' +
-    '<label class="campo">Pedaço do nome (como vem na fatura)<input id="ra-padrao" value="' + esc(S.raTexto != null ? S.raTexto : txt) + '" placeholder="ex.: ANDREIA DA SILVA"></label>' +
+    '<label class="campo">Pedaço do nome (como vem na fatura)<input id="ra-padrao" value="' + esc(S.raTexto != null ? S.raTexto : txt) + '" placeholder="ex.: LOJA DA ANA"></label>' +
     '<span class="campo-rot">De quem é</span><div class="chips rolar">' + ['Família', 'Trindade', 'Thuany', 'Mãe Thuany'].map(function (p) {
       return '<button class="chip ' + (p === pes ? 'ativo' : '') + '" data-a="raPessoa" data-v="' + p + '">' + p + '</button>'; }).join('') + '</div>' +
-    (qc ? '<label class="campo">' + { 'Família': 'Categoria da família', Thuany: 'Categoria pessoal · Thuany', Trindade: 'Categoria pessoal · Trindade' }[qc] + '<select id="ra-cat">' + opcoesCatDe(qc, pes === g.pessoa ? g.categoria : '') + '</select></label>' : '') +
-    '<span class="suave" style="font-size:12px;line-height:1.45">Toda compra cujo nome na fatura contém esse pedaço já vem com essa pessoa e categoria, na XP (lojas novas), no Nubank e no Santander/débito da Thuany. Na revisão dá para trocar.</span>' +
+    '<label class="campo">Categoria da família<select id="ra-cat">' + opcoesCatDe('Família', g.categoria) + '</select></label>' +
+    (qc === 'Trindade' || qc === 'Thuany' ? '<label class="campo">Categoria pessoal · ' + qc + '<select id="ra-catp">' + opcoesCatDe(qc, pes === g.pessoa ? g.catPessoal : '') + '</select></label>' : '') +
+    '<span class="suave" style="font-size:12px;line-height:1.45">A categoria vale para a loja nos três cartões. De quem é: Família vale em todos; gasto pessoal fica do Trindade no Nubank e da Thuany no Santander/débito, e na XP (cartão da família) continua Família. Na revisão dá para trocar.</span>' +
     '<button class="botao" data-a="salvarAprendida" data-v="' + (idx == null ? '' : idx) + '">Salvar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
 }
-function chaveEd(i) { return i.destino + '|' + (i.ano || (S.ref || {}).ano || '') + '|' + i.linha; }
+// a linha da planilha da Thuany vale para vários meses (parcelas): a mudança guardada é do mês em que foi feita
+function chaveEd(i) { return i.destino + '|' + (i.ano || (S.ref || {}).ano || '') + '|' + i.linha + (i.destino === 'THUANY' ? '|' + ((S.ref || {}).mes || '') : ''); }
 function iniciarEditar(i, ref) {
   var p = pendenteDe(i);
   if (p) { S.ed = Object.assign({}, p.e, { i: p.i, ref: p.ref }); desenharEditar(); return; }
-  var pes = pessoaDoItem(i), cat = i.catPessoal ? String(i.catPessoal) : i.categoria && !/^PESSOAL|^Sem categoria|^Pago pela|^Cartão XP/i.test(String(i.categoria)) ? String(i.categoria) : '';
+  var pes = i.destino === 'THUANY' && !i.pessoa ? '' : pessoaDoItem(i), cat = i.catPessoal ? String(i.catPessoal) : i.categoria && !/^PESSOAL|^Sem categoria|^Pago pela|^Cartão XP/i.test(String(i.categoria)) ? String(i.categoria) : '';
   S.ed = { i: i, ref: ref, nome: i.descricao, nome0: i.descricao, item: i.item || '', item0: i.item || '', pessoa: pes, pessoa0: pes, cat: cat, cat0: cat,
-    ev: i.evento || '', ev0: i.evento || '', ma: i.macro || '', ma0: i.macro || '', valor: String(i.valor).replace('.', ','), valor0: String(i.valor).replace('.', ','), alcance: 'uma' };
+    ev: i.evento || '', ev0: i.evento || '', ma: i.macro || '', ma0: i.macro || '', valor: String(i.valor).replace('.', ','), valor0: String(i.valor).replace('.', ','), alcance: '' };
   desenharEditar();
 }
 /** Abre o editor de um lançamento que está em outra tela: lê os lançamentos do mês e acha a linha. */
@@ -1004,9 +1166,14 @@ function desenharEditar() {
   var e = S.ed, i = e.i, op = i.destino === 'THUANY' ? ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'] : ['Família', 'Trindade', 'Thuany'];
   var qc = catDoEditar(e), xp = i.destino === 'XP', loja = semParcelaUnica(i.descricao);
   var h = '<h3>Editar · ' + esc(loja) + '</h3><span class="suave" style="font-size:13px">' + (e.grupo ? e.grupo + ' compras neste mês' : (i.data ? esc(i.data) : 'sem data') + (parcelaReal(i.parcela) ? ' · parcela ' + esc(i.parcela) : '')) + '</span>' +
-    (!e.grupo && (i.destino === 'XP' || i.destino === 'THUANY' || i.destino === 'PESSOAL') ? '<span class="campo-rot">Nome, categoria e de quem é valem para</span><div class="chips">' +
+    linhaAssinatura(i);
+  var mudouLoja = e.nome.trim() !== e.nome0 || e.cat !== e.cat0 || e.pessoa !== e.pessoa0, fixo = i.origem === 'FIX';
+  if (fixo) e.alcance = 'todas';
+  var escolha = !e.grupo && mudouLoja && !fixo && (i.destino === 'XP' || i.destino === 'THUANY' || i.destino === 'PESSOAL') ?
+    '<div class="escolha-alc' + (e.faltaAlc && !e.alcance ? ' falta' : '') + '"><span class="campo-rot">A mudança vale para</span>' + (e.faltaAlc && !e.alcance ? '<span class="alc-aviso">Escolha uma das duas para guardar.</span>' : '') + '<div class="chips">' +
       '<button class="chip ' + (e.alcance === 'uma' ? 'ativo' : '') + '" data-a="edAlcance" data-v="uma">Só esta compra</button>' +
-      '<button class="chip ' + (e.alcance === 'todas' ? 'ativo' : '') + '" data-a="edAlcance" data-v="todas">Todas desta loja</button></div>' : '') +
+      '<button class="chip ' + (e.alcance === 'todas' ? 'ativo' : '') + '" data-a="edAlcance" data-v="todas">Todas desta loja</button></div></div>' : '';
+  h +=
     (e.grupo ? '<label class="campo">Nome<input id="ed-nome" value="' + esc(e.nome) + '"></label>'   // valor e item são de cada compra: ficam no editor de cada uma
       : '<div class="duas"><label class="campo">Nome<input id="ed-nome" value="' + esc(e.nome) + '"></label>' +
       '<label class="campo">Valor (R$)<input id="ed-valor" inputmode="decimal" value="' + esc(e.valor) + '"></label></div>') +
@@ -1015,8 +1182,11 @@ function desenharEditar() {
     (qc ? '<label class="campo">' + { 'Família': 'Categoria da família', Thuany: 'Categoria pessoal · Thuany', Trindade: 'Categoria pessoal · Trindade' }[qc] + '<select id="ed-cat">' + opcoesCatDe(qc, e.cat) + '</select></label>' : '') +
     (temEventos() && !e.grupo ? '<div class="duas"><label class="campo">Evento<select id="ed-ev" data-c="edEv">' + opcoesEventos(e.ev, 'Sem evento') + '</select></label>' +
       (e.ev ? '<label class="campo">Categoria macro da viagem<select id="ed-ma"><option value="">Sem categoria macro</option>' + opcoesMacros(e.ma) + '</select></label>' : '') + '</div>' : '');
+  h += escolha;
   var av = [];
-  if (e.alcance === 'uma') av.push('Só esta compra: ' + (xp ? 'ela ganha nome e categoria próprios; ' : '') + 'as outras compras de “' + esc(loja) + '” não mudam.');
+  if (fixo && mudouLoja) av.push('Conta fixa: a mudança vale para todos os meses de “' + esc(loja) + '”.');
+  else if (!mudouLoja || !e.alcance) { }
+  else if (e.alcance === 'uma') av.push('Só esta compra: ' + (xp ? 'ela ganha nome e categoria próprios; ' : '') + 'as outras compras de “' + esc(loja) + '” não mudam.');
   else av.push('Todas desta loja: ' + (i.destino === 'PESSOAL' ? 'nome e categoria mudam' : 'nome, categoria e de quem é mudam') + ' em todas as compras de “' + esc(loja) + '”' +
     (i.destino === 'THUANY' ? ' do ano' : ', em qualquer mês') + ', e as próximas faturas já vêm assim.' + (i.destino === 'PESSOAL' && e.pessoa !== e.pessoa0 ? ' De quem é muda só nesta compra.' : ''));
   if (e.pessoa !== e.pessoa0) {
@@ -1066,6 +1236,7 @@ function salvarEditar() {
   lerEditar(); var e = S.ed, i = e.i, m = mudancasEd(e);
   if (m.qc === 'Família' && (m.pes || m.cat) && !e.cat && i.destino !== 'THUANY') { toast('Escolha a categoria da família.'); return; }
   if (m.valor && !(numBR(e.valor) > 0)) { toast('Valor inválido.'); return; }
+  if ((m.nome || m.cat || m.pes) && !e.alcance && !e.grupo && i.origem !== 'FIX' && (i.destino === 'XP' || i.destino === 'THUANY' || i.destino === 'PESSOAL')) { e.faltaAlc = true; desenharEditar(); return; }
   S.pendentes = (S.pendentes || []).filter(function (p) { return p.k !== chaveEd(i); });
   if (m.nome || m.item || m.pes || m.cat || m.ev || m.valor) {
     var ed = Object.assign({}, e); delete ed.i; delete ed.ref;
@@ -1074,24 +1245,28 @@ function salvarEditar() {
   guardarPendentes(); fecharFolha(); S.ed = null; aplicarPendentesNaLista(); render();
 }
 /** Os passos de gravação de um lançamento editado, na ordem certa. */
+var API = function (a, d) { return api(a, d); };
 function passosDe(p) {
   var e = Object.assign({}, p.e, { i: p.i }), i = p.i, ano = (p.ref || S.ref).ano, mes = (p.ref || S.ref).mes, m = mudancasEd(e), qc = m.qc, passos = [], chave = i.chave;
+  // o servidor confere se a linha ainda é a mesma compra antes de gravar (outro aparelho, Desfazer ou linha movida mudam a numeração)
+  var esp = { desc: i.destino === 'PESSOAL' ? i.descricao : (i.original || i.descricao), valor: i.destino === 'THUANY' ? null : i.valor };
+  function api(acao, d) { if (d && d.linha) d.esperado = Object.assign({}, esp); return API(acao, d); }
   // valor e item primeiro (a linha ainda está no lugar); "só esta compra" separa a chave; depois nome; por fim quem/categoria/evento, que podem mover a linha
-  if (m.valor) passos.push(function () { return api('mudarValor', { destino: i.destino, ano: ano, mes: mes, linha: i.linha, valor: numBR(e.valor) }); });
+  if (m.valor) passos.push(function () { return api('mudarValor', { destino: i.destino, ano: ano, mes: mes, linha: i.linha, valor: numBR(e.valor) }).then(function () { if (esp.valor != null) esp.valor = numBR(e.valor); }); });
   if (m.item) passos.push(function () { return api('salvarItem', { chaveDet: i.chaveDet, item: e.item.trim() }); });
   if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || (m.cat && qc !== 'Thuany')))
-    passos.push(function () { return api('separarCompraXP', { ano: ano, linha: i.linha }).then(function (r) { chave = r.chave; }); });
+    passos.push(function () { return api('separarCompraXP', { ano: ano, linha: i.linha }).then(function (r) { chave = r.chave; if (r.estab) esp.desc = r.estab; }); });
   var loja = e.alcance === 'todas' && i.destino !== 'XP';
   if (loja) {   // Nubank e planilha da Thuany: a loja inteira de uma vez
     var dl = { destino: i.destino, ano: ano, linha: i.linha };
     if (m.nome) dl.nome = e.nome.trim();
     if (i.destino === 'THUANY') { if (m.pes) dl.pessoa = e.pessoa; if (m.cat || m.pes) { if (qc === 'Família') dl.categoria = e.cat; else if (qc) dl.catPessoal = e.cat; } }
     else if (m.cat && !m.pes) dl.categoria = e.cat;
-    if (dl.nome || dl.pessoa || dl.categoria || dl.catPessoal != null) passos.push(function () { return api('editarLoja', dl); });
+    if (dl.nome || dl.pessoa || dl.categoria || dl.catPessoal != null) passos.push(function () { return api('editarLoja', dl).then(function (r) { if (dl.nome) esp.desc = dl.nome; return r; }); });
     if (i.destino === 'THUANY') { if (m.ev) passos.push(function () { return api('definirEvento', { destino: 'THUANY', ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); }); return passos; }
     m = Object.assign({}, m, { nome: false, cat: m.pes && m.cat });   // Nubank: de quem é muda só nesta compra (abaixo)
   }
-  if (m.nome) passos.push(function () { var d = { destino: i.destino, ano: ano, linha: i.linha, chave: chave }; if (i.destino === 'XP') d.nome = e.nome.trim(); else d.descricao = e.nome.trim(); return api('editarLancamento', d); });
+  if (m.nome) passos.push(function () { var d = { destino: i.destino, ano: ano, linha: i.linha, chave: chave }; if (i.destino === 'XP') d.nome = e.nome.trim(); else d.descricao = e.nome.trim(); return api('editarLancamento', d).then(function (r) { if (i.destino !== 'XP') esp.desc = (r && r.descricao) || e.nome.trim(); return r; }); });
   if (i.destino === 'XP' && qc === 'Thuany') {   // gasto da Thuany na XP: PESSOAL THUANY na planilha + categoria pessoal guardada à parte
     if (m.pes) passos.push(function () { return api('redefinir', { destino: 'XP', ano: ano, linha: i.linha, pessoa: 'Thuany', categoria: '', evento: temEventos() ? e.ev : null, macro: temEventos() ? (e.ev ? e.ma : '') : null, origem: i.origem || '' }); });
     else if (m.ev) passos.push(function () { return api('definirEvento', { destino: 'XP', ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); });
@@ -1110,7 +1285,8 @@ function passosDe(p) {
 }
 /** Grava todas as mudanças guardadas, uma depois da outra, e recarrega uma vez só no fim. */
 function salvarPendentes() {
-  var lista = (S.pendentes || []).slice(); if (!lista.length) return;
+  var lista = (S.pendentes || []).slice(); if (!lista.length || S.salvandoPend) return;
+  S.salvandoPend = { feito: 0, total: lista.length };
   // linhas que podem mudar de lugar (de quem é na aba Pessoal / ANO) vão por último, de baixo para cima, para não deslocar as outras
   lista.sort(function (a, b) { var ma = mudancasEd(Object.assign({}, a.e, { i: a.i })).pes, mb = mudancasEd(Object.assign({}, b.e, { i: b.i })).pes;
     return (ma - mb) || (ma && mb ? b.i.linha - a.i.linha : 0); });
@@ -1118,12 +1294,15 @@ function salvarPendentes() {
   lista.forEach(function (x) {
     p = p.then(function () {
       var q = Promise.resolve(); passosDe(x).forEach(function (f) { q = q.then(f); });
-      return q.then(function () { feitos++; S.pendentes = S.pendentes.filter(function (y) { return y.k !== x.k; }); guardarPendentes(); },
+      return q.then(function () { feitos++; S.salvandoPend.feito = feitos; atualizarBarraPend(); S.pendentes = S.pendentes.filter(function (y) { return y.k !== x.k; }); guardarPendentes(); },
         function (err) { falhas.push(semParcelaUnica(x.i.descricao) + ': ' + ((err && err.message) || err)); });
     });
   });
-  comCarga('Salvando ' + plural(lista.length, 'mudança', 'mudanças') + '…', p).then(function () {
+  render();
+  p.then(function () { S.salvandoPend = null; }, function () { S.salvandoPend = null; });
+  p.then(function () {
     S.lanc = null; S.evDet = null; S.anual = null; limparCachePainel();
+    S.voltarRolagem = window.scrollY;   // depois de recarregar a lista, volta para onde estava
     if (falhas.length) S.erro = 'Não deu para salvar: ' + falhas.join(' · ') + '. Essas continuam guardadas.';
     else toast(plural(feitos, 'mudança salva', 'mudanças salvas') + '.');
     if (S.aba === 'painel' && S.painel) return trocarMesPainel(S.painel.ref.ano, S.painel.ref.mes);
@@ -1132,7 +1311,10 @@ function salvarPendentes() {
   });
 }
 /** Barra fixa com as mudanças guardadas: Salvar tudo / Descartar. */
+function atualizarBarraPend() { var b = document.querySelector('.barra-pend'); if (b) b.outerHTML = barraPendentes(); }
 function barraPendentes() {
+  var sp = S.salvandoPend;
+  if (sp) return '<div class="barra-pend salvando"><span><b>Salvando ' + Math.min(sp.feito + 1, sp.total) + ' de ' + sp.total + '…</b></span><span class="barra-prog"><i style="width:' + Math.round(sp.feito / sp.total * 100) + '%"></i></span></div>';
   var n = (S.pendentes || []).length; if (!n) return '';
   return '<div class="barra-pend"><span><b>' + plural(n, 'mudança guardada', 'mudanças guardadas') + '</b></span>' +
     '<button class="botao sec peq" data-a="descartarPendentes">Descartar</button><button class="botao peq" data-a="salvarPendentes">Salvar tudo</button></div>';
@@ -1292,7 +1474,7 @@ function lancarDaTela() {
     if (pend) { toast(pend + (pend > 1 ? ' itens ainda precisam' : ' item ainda precisa') + ' de escolha. Confira na revisão.'); return; }
     var n = 0; [].concat(S.rev.xp ? S.rev.xp.itens : [], S.rev.thuany ? S.rev.thuany.itens : [], S.rev.nu ? S.rev.nu.itens : []).forEach(function (i) { if (i.decisao === 'lancar') n++; });
     if (!n) { toast('Nada pronto para lançar.'); return; }
-    if (confirm('Lançar ' + n + (n > 1 ? ' itens' : ' item') + ' nas planilhas agora?')) lancarRev(false);
+    lancarRev(false);   // o botão já diz o que faz
   });
 }
 /** Andamento por fonte calculado na revisão: vai junto com as escolhas para a tela Enviar mostrar "Revisão x de y". */
@@ -1588,6 +1770,7 @@ function abrirRevisao(manterPosicao) {
       });
     };
     if (rev.xp) rev.xp.itens = separar(rev.xp.itens);
+    [rev.thuany, rev.nu].forEach(function (f) { if (f) f.itens.forEach(function (i) { if (!i.sug0) i.sug0 = { pessoa: i.pessoa || '', categoria: i.categoria || '' }; }); });
     if (rev.thuany) { rev.thuany.itens.forEach(function (i) { if (i.lembrar == null) i.lembrar = false; }); rev.thuany.itens = separar(rev.thuany.itens); }
     if (rev.nu) rev.nu.itens = separar(rev.nu.itens);
     if (rev.categoriasPessoais) S.config.categoriasPessoais = rev.categoriasPessoais;
@@ -1942,7 +2125,7 @@ function revThuany(i, k) {
   else if (i.pessoa === 'Trindade') h += '<div class="info">Só do Trindade, pago pela Thuany: o Trindade devolve o valor inteiro (desconta do repasse). Aparece no pessoal do Trindade.</div>';
   else if (i.pessoa) h += '<div class="info">Informativo: não entra no rateio. Vai para a planilha da Thuany, no pessoal da Thuany.</div>';
   if (i.pessoa) h += caixasEvento('th', k, i);
-  if (!i.grupo && i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe)))
+  if (!i.grupo && i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe) && !difereDaRegra(i)))
     h += '<label class="info" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:18px;min-height:18px" data-c="revLembrar" data-v="' + k + '"' + (i.lembrar ? ' checked' : '') + '> Lembrar esta escolha para ' + esc(nucleo(i.descricao)) + '</label>';
   return h + '</div>';
 }
@@ -1950,7 +2133,7 @@ function revNu(i, k) {
   var orig = { ultima: 'como da última vez', taxa: 'taxa: entra no pessoal do Trindade', 'sugestão da IA': 'sugestão da IA' }[i.sugestaoDe] || i.sugestaoDe || '';
   var info = esc(String(i.data || '').slice(0, 5)) + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (orig ? ' · ' + esc(orig) : '');
   var h = '<div class="rev-item' + (nuPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('NU') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
-    '<div class="chips peq">' + [['Trindade', 'Meu'], ['Família', 'Família'], ['Thuany', 'Thuany']].map(function (p) { return '<button class="chip ' + (i.pessoa === p[0] ? 'ativo' : '') + '" data-a="revNuPessoa" data-v="' + k + ':' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>';
+    '<div class="chips peq">' + [['Trindade', 'Trindade'], ['Família', 'Família'], ['Thuany', 'Thuany']].map(function (p) { return '<button class="chip ' + (i.pessoa === p[0] ? 'ativo' : '') + '" data-a="revNuPessoa" data-v="' + k + ':' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Trindade') {
     h += '<select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria pessoal">' + opcoesPessoais(i.categoria, 'Escolher categoria') + '</select>';
   } else if (i.pessoa === 'Família') {
@@ -1958,7 +2141,7 @@ function revNu(i, k) {
       '<div class="info">Vai para a ANO com o selo NU e entra no rateio.</div>';
   } else if (i.pessoa === 'Thuany') h += '<div class="info">Vai para a ANO como PESSOAL THUANY: a Thuany repassa o valor inteiro ao Trindade.</div>';
   if (i.pessoa) h += caixasEvento('nu', k, i);
-  if (i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe)))
+  if (i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe) && !difereDaRegra(i)))
     h += '<label class="info" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:18px;min-height:18px" data-c="revLembrarNu" data-v="' + k + '"' + (i.lembrar ? ' checked' : '') + '> Lembrar esta escolha para ' + esc(nucleo(i.descricao)) + '</label>';
   return h + '</div>';
 }
@@ -1979,7 +2162,7 @@ function abrirRedefinir(alvo) {
 function desenharRedefinir() {
   var d = S.redef, i = d.alvo.item, origem = i.origem || (d.alvo.destino === 'PESSOAL' ? 'MAN' : 'XP');
   var pessoalAba = d.pessoa === 'Trindade' && (d.alvo.destino === 'PESSOAL' || ORIGEM_MOVEIS(origem)) && !(d.alvo.destino === 'THUANY' || origem === 'SAN' || origem === 'DEB');
-  var corpo = '<div class="chips rolar" id="rd-pessoa">' + d.opcoes.map(function (p) { return '<button class="chip ' + (p === d.pessoa ? 'ativo' : '') + '" data-a="redefPessoa" data-v="' + p + '">' + (p === 'Trindade' && origem === 'NU' ? 'Meu' : p) + '</button>'; }).join('') + '</div>';
+  var corpo = '<div class="chips rolar" id="rd-pessoa">' + d.opcoes.map(function (p) { return '<button class="chip ' + (p === d.pessoa ? 'ativo' : '') + '" data-a="redefPessoa" data-v="' + p + '">' + p + '</button>'; }).join('') + '</div>';
   if (d.pessoa === 'Família') corpo += '<label class="campo">Categoria da família<select id="rd-cat">' + opcoesCategorias(catsFam(d.categoria), 'Escolher categoria') + '</select></label>';
   if (pessoalAba) corpo += '<label class="campo">Categoria pessoal<select id="rd-cat">' + opcoesPessoais(d.categoria, 'Escolher categoria') + '</select></label>';
   if (((S.config && S.config.eventos) || []).length) corpo += '<div class="duas"><label class="campo">Evento<select id="rd-ev">' + opcoesEventos(d.evento) + '</select></label>' +
@@ -2035,13 +2218,13 @@ function lancarRev(soConcluir) {
       if (nomeAm && nomeAm !== i.descricao && !i.grupo) (dados.nomesThuany = dados.nomesThuany || []).push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', nome: nomeAm });
       dados.thuany.push({ chave: i.chave, descricao: i.descricao, nome: nomeAm, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
         origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado, evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
-      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '' });
+      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', origem: i.origem === 'DEB' ? 'DEB' : 'SAN' });
     });
     if (r.nu) { dados.nu = []; r.nu.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || nuPendente(i)) return;
       dados.nu.push({ chave: i.chave, data: i.data, descricao: i.descricao, original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
         categoria: i.pessoa === 'Thuany' ? '' : i.categoria, evento: i.evento || '', macro: i.evento ? i.macro || '' : '', forcar: !!i.duplicado });
-      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Thuany' ? '' : i.categoria || '' });
+      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Thuany' ? '' : i.categoria || '', origem: 'NU' });
     }); }
   }
   dados.concluir = pend === 0;   // depois deste lançamento não sobra nada pendente
@@ -2163,7 +2346,7 @@ function telaManual() {
   var pessoalMeu = m.quemPagou === 'Trindade' && m.pessoa === 'Trindade';
   var parc = '<select id="m-parc" data-c="manualParc" aria-label="Parcelas">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(function (n) { return '<option value="' + n + '"' + (m.parcelas === n ? ' selected' : '') + '>' + (n === 1 ? '1x · à vista' : n + 'x') + '</option>'; }).join('') + '</select>';
   h += '<div class="card">' + cab('Lançamento manual', 'dinheiro, Pix ou cartão', true) +
-    '<div class="duas"><label class="campo">Valor<input id="m-valor" inputmode="decimal" placeholder="R$ 0,00"></label><label class="campo">Data<input id="m-data" type="date" value="' + (m.data || hojeISO()) + '" data-c="manualData"></label></div>' +
+    '<div class="duas"><label class="campo">Valor<input id="m-valor" inputmode="decimal" placeholder="R$ 0,00"></label><label class="campo">Data<input id="m-data" type="date" value="' + (m.data || dataPadraoManual()) + '" data-c="manualData"></label></div>' + avisoMesManual(m) +
     '<label class="campo">Descrição<input id="m-desc" placeholder="Ex.: Feira de domingo"></label>' +
     '<label class="campo">Quem pagou</label>' + chips('quemPagou', [['Trindade', 'Trindade'], ['Thuany', 'Thuany']]) +
     '<label class="campo">Forma de pagamento</label>' + chips('forma', formas) +
@@ -2197,8 +2380,26 @@ function dataCurta(iso) { var p = String(iso || '').split('-'); return p.length 
 function hojeISO() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function lerValor(s) { s = String(s || '').replace(/[R$\s]/g, ''); if (/,\d{1,2}$/.test(s)) s = s.replace(/\./g, '').replace(',', '.'); var n = parseFloat(s); return isFinite(n) ? Math.round(n * 100) / 100 : NaN; }
 
+/** Data inicial do lançamento manual: hoje, se o mês escolhido é o atual; senão, o dia 1 do mês escolhido. */
+function dataPadraoManual() {
+  var r = S.envioRef || S.ref, h = hojeISO();
+  if (!r || h.slice(0, 7) === r.ano + '-' + String(r.mes).padStart(2, '0')) return h;
+  return r.ano + '-' + String(r.mes).padStart(2, '0') + '-01';
+}
+/** Dinheiro e Pix entram no mês da data; cartão entra na fatura do mês escolhido. */
+function mesDoManual(m) {
+  var r = S.envioRef || S.ref, d = String(m.data || dataPadraoManual()).split('-');
+  if ((m.forma === 'Dinheiro' || m.forma === 'Pix') && d.length === 3) return { ano: +d[0], mes: +d[1] };
+  return { ano: r.ano, mes: r.mes };
+}
+function avisoMesManual(m) {
+  var r = S.envioRef || S.ref, alvo = mesDoManual(m);
+  if (igual(alvo, r)) return '';
+  return '<div class="info" style="font-size:12.5px">Vai para ' + nomeMes(alvo) + ', o mês da data.</div>';
+}
+
 function salvarManual() {
-  var m = S.manual, r = S.envioRef || S.ref;
+  var m = S.manual; S.manual.data = document.getElementById('m-data').value || S.manual.data; var r = mesDoManual(S.manual);
   var valor = lerValor(document.getElementById('m-valor').value), desc = document.getElementById('m-desc').value.trim();
   var d = document.getElementById('m-data').value.split('-');
   var precisaCat = m.pessoa === 'Família' || (m.pessoa === 'Trindade' && m.quemPagou === 'Trindade');
@@ -2238,7 +2439,7 @@ function lancarFixos() {
 
 /** Valor dos Ajustes: mostra o valor e um lápis; ao editar, campo + Salvar; depois mostra "salvando…" e "✓ salvo". */
 function valorEd(id, texto, valorCampo, ph) {
-  if (S.vedAberto === id) return '<span class="ved"><input id="ved-in" inputmode="decimal" value="' + esc(valorCampo) + '" placeholder="' + esc(ph || '') + '">' +
+  if (S.vedAberto === id) return '<span class="ved"><input id="ved-in" inputmode="' + (id === 'remetentes' ? 'email' : 'decimal') + '" value="' + esc(valorCampo) + '" placeholder="' + esc(ph || '') + '">' +
     '<button class="botao peq" style="width:auto;margin:0;padding:8px 14px" data-a="vedSalvar" data-v="' + esc(id) + '">Salvar</button><button class="x" data-a="vedCancelar" aria-label="Cancelar">×</button></span>';
   var st = S.vedEstado && S.vedEstado.id === id ? S.vedEstado.st : '';
   return '<span class="ved">' + (st === 'salvando' ? '<small class="salvando">salvando…</small>' : st === 'ok' ? '<small class="ok">✓ salvo</small>' : '') +
@@ -2246,6 +2447,7 @@ function valorEd(id, texto, valorCampo, ph) {
 }
 
 function telaAjustes() {
+  if (S.ajLojas) return telaLojas();
   var c = S.config;
   var h = topo('Configurações', 'Ajustes');
   if (S.ocupado) return h + caixaCarga();
@@ -2253,7 +2455,7 @@ function telaAjustes() {
   var linha = function (tit, sub, dir) { return '<div class="ajuste"><div class="meio"><span>' + tit + '</span>' + (sub ? '<small>' + sub + '</small>' : '') + '</div>' + dir + '</div>'; };
   var campo = function (chave, val, extra) { return '<input inputmode="decimal" data-c="cfgNum" data-v="' + chave + '" value="' + esc(val) + '"' + (extra || '') + '>'; };
   h += '<!--S:apar-->';
-  h += '<div class="card">' + cab('Aparência', 'cada um escolhe no seu aparelho', true) + '<div class="chips">' + [['dia', 'Dia'], ['noite', 'Noite'], ['auto', 'Automático']].map(function (t) {
+  h += '<div class="card">' + cab('Aparência', 'vale só neste aparelho', true) + '<div class="chips">' + [['dia', 'Dia'], ['noite', 'Noite'], ['auto', 'Automático']].map(function (t) {
     return '<button class="chip ' + (S.tema === t[0] ? 'ativo' : '') + '" data-a="temaFixo" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div></div>';
   // leitura automática do Gmail
   if (!S.emailEstado && !S.falhou.email) carregarUmaVez('email', 'Conferindo a leitura do e-mail…', function () { return api('estadoEmail', {}); }, function (e) { S.emailEstado = e; });
@@ -2265,6 +2467,7 @@ function telaAjustes() {
     (ee && ee.erro ? '<div class="aviso" style="font-size:12.5px;line-height:1.4"><b>Última tentativa falhou</b> (' + esc(quandoCurto(ee.erro.quando).replace(/^em /, '')) + '): ' + esc(ee.erro.erro) + '</div>' : '') +
     (ee && ee.resumo && (ee.resumo.achados || []).some(function (a) { return a.estado === 'erro'; }) ? '<div class="aviso" style="font-size:12.5px;line-height:1.4"><b>Na última leitura, não consegui ler:</b> ' +
       ee.resumo.achados.filter(function (a) { return a.estado === 'erro'; }).map(function (a) { return esc((a.assunto || a.fonte) + ' — ' + (a.detalhe || 'erro')); }).join('; ') + '</div>' : '') +
+    linha('Outros remetentes', 'Além dos dois e-mails do app, quem pode mandar XP, extrato e Santander', valorEd('remetentes', (c.remetentesEmail || []).join(', ') || 'nenhum', (c.remetentesEmail || []).join(', '), 'e-mail, e-mail')) +
     '<span class="suave" style="font-size:12px">Do dia 23 ao fim do mês: a cada 3 horas. Nos outros dias: 1 vez, de manhã. O botão "Checar e-mail" na tela Lançar lê na hora. Nada é sobrescrito; e-mails lidos ganham o marcador "Orçamento/lido".</span></div>';
   // categorias pessoais da Thuany
   var chaveMes = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0');
@@ -2281,7 +2484,7 @@ function telaAjustes() {
     linha('Alerta de variação', '“O que mudou” mostra a partir de', '<select data-c="cfgAlerta" style="width:110px">' + [0.05, 0.1, 0.15, 0.2].map(function (x) { return '<option value="' + x + '"' + (Math.abs(x - c.alertaVariacao) < 1e-9 ? ' selected' : '') + '>±' + Math.round(x * 100) + '%</option>'; }).join('') + '</select>') +
     linha('Média de referência', '', '<span class="suave">12 meses</span>') + '</div>';
   h += '<!--S:casa-->';
-  h += '<div class="card">' + cab('Casa · contas fixas', 'entram sozinhas no 1º acesso do mês · a luz você confirma', true) + (c.fixosCasa || []).map(function (f, i) {
+  h += '<div class="card">' + cab('Casa · contas fixas', 'entram sozinhas no 1º acesso do mês · a luz entra depois de conferida', true) + (c.fixosCasa || []).map(function (f, i) {
     return '<div class="ajuste"><div class="meio" style="flex:1"><span>' + esc(f.nome) + '</span><small>' + esc(rotuloCat(f.categoria)) + '</small></div>' + valorEd('fixo:' + i, brl(f.valor), num(f.valor, 2)) + '<button class="x" data-a="tirarFixo" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') + linha('Luz', 'pedir o valor todo mês', '<input type="checkbox" class="sw" role="switch" data-c="cfgLuz"' + (c.luzPedirTodoMes !== false ? ' checked' : '') + '>') +
     '<button class="botao sec peq" data-a="novoFixo">+ Nova conta fixa</button></div>';
@@ -2331,8 +2534,11 @@ function telaAjustes() {
     return '<div class="ajuste"><div class="meio"><span>' + esc(g.palavra) + '</span><small>' + esc(g.categoria) + '</small></div><button class="x" data-a="tirarPalavraPes" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') + '<button class="botao sec peq" data-a="novaPalavraPes">+ Nova palavra-chave</button>');
   h += '<!--S:aprendidas-->';
-  h += '<div class="card">' + cab('Regras aprendidas', 'valem para XP, Nubank e planilha da Thuany · criadas na revisão (Lembrar) ou aqui', true) + ((c.regrasAprendidas || []).length ? c.regrasAprendidas.map(function (g, i) {
-    return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.pessoa) + (g.categoria ? ' · ' + esc(rotuloCat(g.categoria)) : '') + '</small></div><button class="chip peq-chip" data-a="editarAprendida" data-v="' + i + '">Editar</button><button class="x" data-a="tirarAprendida" data-v="' + i + '" aria-label="Remover">×</button></div>';
+  h += '<div class="card">' + cab('Lojas da XP', 'a mesma loja com nomes ou categorias diferentes · juntar num nome só', true) +
+    '<button class="botao sec peq" data-a="abrirLojas">Ver lojas ›</button></div>';
+  h += '<div class="card">' + cab('Regras aprendidas', 'a categoria vale nos três cartões · criadas na revisão (Lembrar) ou aqui', true) + ((c.regrasAprendidas || []).length ? c.regrasAprendidas.map(function (g, i) {
+    var gr = regraCli(g);
+    return '<div class="ajuste"><div class="meio"><span>' + esc(g.padrao) + '</span><small>' + esc(g.pessoa) + (gr.categoria ? ' · ' + esc(rotuloCat(gr.categoria)) : '') + (gr.catPessoal ? ' · pessoal: ' + esc(gr.catPessoal) : '') + '</small></div><button class="chip peq-chip" data-a="editarAprendida" data-v="' + i + '">Editar</button><button class="x" data-a="tirarAprendida" data-v="' + i + '" aria-label="Remover">×</button></div>';
   }).join('') : '<span class="suave" style="font-size:13px">Nenhuma ainda. Marque “Lembrar” na revisão.</span>') + '<button class="botao sec peq" data-a="novaAprendida">+ Nova regra</button></div>';
   h += '<!--S:nomesTh-->';
   h += sanfona('nomesTh', 'Nomes amigáveis · planilha da Thuany', plural((c.nomesThuany || []).length, 'nome', 'nomes') + ' · o que vem na fatura → o que vai para a planilha', ((c.nomesThuany || []).length ? c.nomesThuany.map(function (g, i) {
@@ -2370,7 +2576,7 @@ function telaAjustes() {
   }).join('') + '<span class="suave" style="font-size:12px">O número da direita é o total visto por você: inclui a internet e o tempo do Apps Script acordar.</span>' : '<span class="suave" style="font-size:13px">Abra o painel para medir.</span>') + '</div>';
   h += '<!--S:conta-->';
   h += '<div class="card">' + cab('Conta', '', true) + linha(esc(S.usuario.nome), esc(S.usuario.email), '<button class="botao sec peq" data-a="sair">Sair</button>') +
-    '<span class="suave" style="font-size:12px">Versão ' + esc(S.usuario.versao) + (MOCK ? ' · modo demonstração (dados fictícios)' : '') + '</span></div>';
+    '<span class="suave" style="font-size:12px">' + (S.usuario.versao !== VERSAO_SITE ? '<b class="alta">Site ' + VERSAO_SITE + ' · Servidor ' + esc(S.usuario.versao) + ' — publique o servidor novo (Implantar → Nova versão)</b>' : 'Site ' + VERSAO_SITE + ' · Servidor ' + esc(S.usuario.versao)) + (MOCK ? ' · modo demonstração (dados fictícios)' : '') + '</span></div>';
   return agruparAjustes(h);
 }
 /** Ajustes em blocos com título, na ordem do uso: o que mexe no dinheiro primeiro, manutenção no fim. */
@@ -2497,13 +2703,22 @@ function camposNovaCat(lista) {
 function nomeNovaCat() { var n = document.getElementById('nc-n').value.trim(), p = document.getElementById('nc-pai').value; return n ? (p ? p + ' · ' + n : n) : ''; }
 function listaCatThu() { return (S.config.categoriasThuany || (S.painel && S.painel.pessoalThuany && S.painel.pessoalThuany.categoriasLista) || []).slice(); }
 var cfgAoSalvar = [];
+/** Cópia dos Ajustes como vieram do servidor: ao salvar listas, o servidor aplica só a diferença (o outro aparelho pode ter mudado no meio). */
+function baseCfg() { try { S.cfgBase = JSON.parse(JSON.stringify(S.config || {})); } catch (e) { S.cfgBase = null; } }
+/** A escolha no item é diferente do que a regra sugeriu (então dá para lembrar a nova). */
+/** Regra no formato atual (as antigas de pessoal guardavam a categoria pessoal em "categoria"). */
+function regraCli(r) { var o = Object.assign({}, r || {}); if (o.pessoa && o.pessoa !== 'Família' && o.catPessoal == null) { o.catPessoal = o.categoria || ''; o.categoria = ''; } return o; }
+function difereDaRegra(i) { var s = i.sug0 || {}; return (i.pessoa || '') !== s.pessoa || (i.categoria || '') !== s.categoria; }
+
 function salvarCfg(parcial, aoTerminar) {
   Object.assign(cfgPendente, parcial); Object.assign(S.config, parcial);
   if (aoTerminar) cfgAoSalvar.push(aoTerminar);
   clearTimeout(salvarCfgTimer);
   salvarCfgTimer = setTimeout(function () {
     var d = cfgPendente, cbs = cfgAoSalvar; cfgPendente = {}; cfgAoSalvar = [];
-    api('salvarConfig', d).then(function (c) { var fam = S.config.categoriasFamilia; S.config = c; S.config.categoriasFamilia = fam; if (cbs.length) cbs.forEach(function (f) { f(true); }); else toast('Ajustes salvos'); })
+    var MESC = ['regrasAprendidas', 'nomesThuany', 'palavrasThuany', 'palavrasPessoais', 'investimentos', 'investimentosPct'], ant = {};
+    MESC.forEach(function (k) { if (k in d && S.cfgBase && k in S.cfgBase) ant[k] = S.cfgBase[k]; }); if (Object.keys(ant).length) d._antes = ant;
+    api('salvarConfig', d).then(function (c) { var fam = S.config.categoriasFamilia; S.config = c; S.config.categoriasFamilia = fam; baseCfg(); if (cbs.length) cbs.forEach(function (f) { f(true); }); else toast('Ajustes salvos'); })
       .catch(function (e) { cbs.forEach(function (f) { f(false); }); toast('Não salvou: ' + e.message); });
   }, aoTerminar ? 0 : 700);
 }
@@ -2535,8 +2750,15 @@ var ACOES = {
   tirarNomeTh: function (el) { var l = (S.config.nomesThuany || []).slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ nomesThuany: l }); render(); },
   editarNomeTh: function (el) {
     var l = (S.config.nomesThuany || []).map(function (x) { return Object.assign({}, x); }), k = +el.getAttribute('data-v');
-    var n = prompt('Nome amigável para ' + l[k].padrao + ':', l[k].nome); if (n == null || !n.trim()) return;
-    l[k].nome = n.trim(); salvarCfg({ nomesThuany: l }); render();
+    folha('<h3>Nome amigável</h3><span class="suave" style="font-size:12.5px">Na fatura: ' + esc(l[k].padrao) + '</span>' +
+      '<label class="campo">Nome na planilha da Thuany<input id="nt-nome" value="' + esc(l[k].nome) + '"></label>' +
+      '<button class="botao" data-a="salvarNomeTh" data-v="' + k + '">Salvar</button><button class="botao sec" data-a="fecharFolha">Cancelar</button>');
+  },
+  salvarNomeTh: function (el) {
+    var l = (S.config.nomesThuany || []).map(function (x) { return Object.assign({}, x); }), k = +el.getAttribute('data-v');
+    var n = String((document.getElementById('nt-nome') || {}).value || '').trim(); if (!n) { toast('Escreva o nome.'); return; }
+    l[k].nome = n; fecharFolha();
+    salvarCfg({ nomesThuany: l }, function (ok) { if (ok) toast('✓ Nome salvo'); render(); }); render();
   },
   lancarDaTela: function () { lancarDaTela(); },
   abrirColeta: function (el, ev) { ev.preventDefault(); abrirColeta(el.getAttribute('data-v')); },
@@ -2554,10 +2776,11 @@ var ACOES = {
   visao: function (el) { S.visao = el.getAttribute('data-v'); render(); },
   abrirGrupo: function (el) { var n = el.getAttribute('data-v'); S.abertos[n] = !S.abertos[n]; render(); },
   compSel: function (el) { S.compSel = +el.getAttribute('data-v'); render(); },
-  verLanc: function (el) { S.aba = 'lancamentos'; S.lancFiltro = { origem: 'Todos', pessoa: 'Todas', grupo: el.getAttribute('data-v') }; render(); window.scrollTo(0, 0); },
+  verLanc: function (el) { S.aba = 'lancamentos'; S.lancFiltro = { origem: 'Todos', pessoa: 'Todas', grupo: el.getAttribute('data-v'), busca: '' }; render(); window.scrollTo(0, 0); },
   irEnviar: function () { S.envioRef = S.ref; S.aba = 'enviar'; S.fixos = null; S.rascSit = null; render(); window.scrollTo(0, 0); },
   desfazer: function () {
     comCarga('Conferindo o último lançamento…', api('desfazer', { simular: true })).then(function (u) {
+      S.loteDesfazer = u.lote;
       var lista = u.itens.map(function (i) { return '<div class="linha-valor"><span>' + selo(i.destino === 'XP' ? 'XP' : i.destino === 'PESSOAL' ? 'NU' : 'SAN') + ' ' + esc(i.descricao) + ' <small>linha ' + i.linha + '</small>' +
         (i.ok ? '' : ' <span class="alta">· mudou na planilha</span>') + '</span><span>' + brl(i.valor) + '</span></div>'; }).join('');
       folha('<h3>Desfazer o último lançamento</h3><span class="suave" style="font-size:13px">Lançado ' + esc(quandoCurto(u.quando)) + ' por ' + esc(u.quem) + ' · ' + u.itens.length + ' linha(s)</span>' +
@@ -2569,7 +2792,7 @@ var ACOES = {
   },
   confirmarDesfazer: function () {
     fecharFolha();
-    comCarga('Desfazendo…', api('desfazer', { simular: false })).then(function (u) {
+    comCarga('Desfazendo…', api('desfazer', { simular: false, lote: S.loteDesfazer })).then(function (u) {
       toast('Desfeito: ' + u.itens.length + ' linha(s) apagada(s)' + (u.voltaramAoRascunho ? ' · ' + u.voltaramAoRascunho + ' de volta à revisão' : '') + '.');
       S.lanc = null; S.rascSit = null; render();
     }, function () { });
@@ -2638,7 +2861,9 @@ var ACOES = {
     var txt = String((document.getElementById('ra-padrao') || {}).value || '').trim().replace(/^\*|\*$/g, ''), cEl = document.getElementById('ra-cat');
     var pes = S.raPessoa || (S.raIdx != null ? S.config.regrasAprendidas[S.raIdx].pessoa : 'Família');
     if (txt.length < 3) { toast('Escreva pelo menos 3 letras do nome.'); return; }
-    var nova = { padrao: '*' + txt.toUpperCase() + '*', pessoa: pes, categoria: cEl ? cEl.value : '' }, velha = S.raIdx != null ? S.config.regrasAprendidas[S.raIdx] : null;
+    var pEl = document.getElementById('ra-catp'), velha = S.raIdx != null ? S.config.regrasAprendidas[S.raIdx] : null;
+    var nova = { padrao: '*' + txt.toUpperCase() + '*', pessoa: pes, categoria: cEl ? cEl.value : '', catPessoal: pEl ? pEl.value : '' };
+    if (velha && velha.origem) nova.origem = velha.origem;
     if (velha && velha.nome && pes === velha.pessoa) nova.nome = velha.nome;
     if (pes === 'Família' && !nova.categoria) { toast('Escolha a categoria da família.'); return; }
     var l = (S.config.regrasAprendidas || []).slice(); if (S.raIdx != null) l[S.raIdx] = nova; else l.push(nova);
@@ -2652,6 +2877,24 @@ var ACOES = {
   pessoaLanc: function (el) { S.edPessoa = el.getAttribute('data-v'); editarLanc('pessoa'); },
   tentarDeNovo: function (el) { delete S.falhou[el.getAttribute('data-v')]; S.erro = null; render(); },
   limparGrupo: function () { S.lancFiltro.grupo = null; render(); },
+  abrirLojas: function () { S.ajLojas = true; S.lojas = null; delete S.falhou.lojas; render(); window.scrollTo(0, 0); },
+  fecharLojas: function () { S.ajLojas = false; render(); window.scrollTo(0, 0); },
+  filtroLojas: function (el) { S.lojasFiltro = el.getAttribute('data-v'); S.lojaOk = null; render(); },
+  juntarLojas: function (el) {
+    var id = +el.getAttribute('data-v'), g = S.lojas.grupos[id];
+    var nome = String((document.getElementById('lj-nome-' + id) || {}).value || '').trim(), cat = (document.getElementById('lj-cat-' + id) || {}).value || '';
+    if (!nome) { toast('Escreva o nome da loja.'); return; }
+    var y = window.scrollY;
+    comCarga('Juntando…', api('juntarLojas', { chaves: g.entradas.map(function (e) { return e.chave; }), nome: nome, categoria: cat })).then(function () {
+      g.entradas.forEach(function (e) { e.nome = nome; e.categoria = cat; }); g.nome = nome; g.categoria = cat; g.conflito = false;
+      S.lojaOk = g.id; S.lanc = null; render(); window.scrollTo(0, y);
+    });
+  },
+  filtroRadar: function () { S.lancFiltro.radar = !S.lancFiltro.radar; render(); window.scrollTo(0, 0); },
+  abrirRadar: function (el) {
+    var p = el.getAttribute('data-v').split('|'), ref = { ano: +p[0], mes: +p[1] };
+    definirMes(ref); S.lancFiltro.radar = false; editarLancamentoEm(p[2], +p[3], +p[4], ref);
+  },
   filtroOrigem: function (el) { S.lancFiltro.origem = el.getAttribute('data-v'); render(); },
   filtroPessoa: function (el) { S.lancFiltro.pessoa = el.getAttribute('data-v'); render(); },
   abrirLanc: function (el, ev) { if (ev.target.closest('[data-a="editarLanc"]')) return; var id = el.getAttribute('data-v'); S.lancAberto = S.lancAberto === id ? null : id; render(); },
@@ -2699,7 +2942,7 @@ var ACOES = {
   registrarRepasse: function () {
     var p = S.painel, r = p.repasse, f = p.repasseFeito, sf = sentido(r.final);
     folha('<h3>Repasse feito · ' + nomeMes(p.ref) + '</h3><span class="suave" style="font-size:13px">' + sf.rotulo + ' · calculado ' + brl(Math.abs(r.final)) + '</span>' +
-      '<div class="duas"><label class="campo">Valor<input id="rp-v" inputmode="decimal" value="' + num(f ? f.valor : Math.abs(r.final), 2) + '"></label><label class="campo">Data<input id="rp-d" type="date" value="' + hojeISO() + '"></label></div>' +
+      '<div class="duas"><label class="campo">Valor<input id="rp-v" inputmode="decimal" value="' + num(f ? f.valor : Math.abs(r.final), 2) + '"></label><label class="campo">Data<input id="rp-d" type="date" value="' + (f && /^\d{2}\/\d{2}\/\d{4}$/.test(f.data || '') ? f.data.split('/').reverse().join('-') : hojeISO()) + '"></label></div>' +
       '<button class="botao" data-a="salvarRepasse">Salvar</button>' + (f ? '<button class="botao sec" data-a="apagarRepasse">Apagar registro</button>' : '') + '<button class="botao sec" data-a="fecharFolha">Cancelar</button>');
   },
   salvarRepasse: function () {
@@ -2777,7 +3020,11 @@ var ACOES = {
   vedSalvar: function (el) {
     var id = el.getAttribute('data-v'), inp = document.getElementById('ved-in'), txt = inp ? inp.value.trim() : '', c = S.config, o = {};
     var n = txt === '' ? null : lerValor(txt);
-    if (id === 'invMes') {
+    if (id === 'remetentes') {
+      var lst = txt.split(/[\s,;]+/).map(function (x) { return x.toLowerCase(); }).filter(String);
+      if (lst.some(function (x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); })) { toast('E-mail inválido'); return; }
+      o.remetentesEmail = lst;
+    } else if (id === 'invMes') {
       var k = S.ref.ano + '-' + String(S.ref.mes).padStart(2, '0'), inv = Object.assign({}, c.investimentos || {});
       if (n == null) delete inv[k]; else if (n >= 0) inv[k] = n; else { toast('Valor inválido'); return; }
       o.investimentos = inv;
@@ -2796,6 +3043,7 @@ var ACOES = {
     });
   },
   editarInvest: function () { S.aba = 'ajustes'; render(); window.scrollTo(0, 0); },
+  editarLista: function (el) { var id = el.getAttribute('data-v'); S.listasEd = S.listasEd || {}; S.listasEd[id] = !S.listasEd[id]; render(); },
   tirarFixo: function (el) { var l = S.config.fixosCasa.slice(); l.splice(+el.getAttribute('data-v'), 1); salvarCfg({ fixosCasa: l }); render(); },
   novoFixo: function () {
     folha('<h3>Nova conta fixa</h3><label class="campo">Nome<input id="nf-nome"></label><label class="campo">Valor<input id="nf-valor" inputmode="decimal"></label><label class="campo">Categoria<select id="nf-cat">' + opcoesCategorias('DESPESAS CASA') + '</select></label>' +
@@ -2930,7 +3178,7 @@ var ACOES = {
   aplicarRen: function () {
     var d = S.renPes, linhas = Object.keys(d.marcadas).map(Number); fecharFolha();
     comCarga('Renomeando…', api('renomearPessoalComPrevia', { quem: d.quem, de: d.de, para: d.para, linhas: linhas })).then(function (r) {
-      var fam = S.config.categoriasFamilia; S.config = r.config; S.config.categoriasFamilia = fam;
+      var fam = S.config.categoriasFamilia; S.config = r.config; S.config.categoriasFamilia = fam; baseCfg();
       toast(plural(r.trocados, 'gasto atualizado', 'gastos atualizados') + '.'); limparCachePainel(); render();
     }, function () { render(); });
   },
@@ -2965,7 +3213,7 @@ var ACOES = {
   aplicarUnif: function () {
     var pular = Object.keys(S.unif.pular); fecharFolha();
     comCarga('Unificando as categorias…', api('unificarCategorias', { pular: pular })).then(function (r) {
-      var fam = S.config.categoriasFamilia; S.config = r.config; S.config.categoriasFamilia = fam;
+      var fam = S.config.categoriasFamilia; S.config = r.config; S.config.categoriasFamilia = fam; baseCfg();
       toast('Pronto: ' + plural(r.trocadosTrindade, 'gasto do Trindade', 'gastos do Trindade') + ' e ' + plural(r.trocadosThuany, 'gasto da Thuany', 'gastos da Thuany') + ' com o nome novo.'); limparCachePainel(); render();
     }, function () { render(); });
   },
@@ -3075,6 +3323,13 @@ document.addEventListener('click', function (ev) {
   fn(el, ev);
 });
 var DIGITA = {
+  lancBusca: function (el) {
+    S.lancFiltro.busca = el.value; clearTimeout(S.tBusca);
+    S.tBusca = setTimeout(function () {
+      var pos = el.selectionStart; render();
+      var n = document.getElementById('lanc-busca'); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { } }
+    }, 180);
+  },
   buscaLanc: function (el) {
     var q = norm(el.value); S.rev.buscaLanc = el.value;
     document.querySelectorAll('.item.lr').forEach(function (it) { it.hidden = !!q && it.getAttribute('data-busca').indexOf(q) < 0; });
@@ -3083,7 +3338,10 @@ var DIGITA = {
 };
 document.addEventListener('input', function (ev) { var el = ev.target.closest('[data-d]'); if (el && DIGITA[el.getAttribute('data-d')]) DIGITA[el.getAttribute('data-d')](el); });
 document.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.id === 'ved-in') { var b = document.querySelector('[data-a=vedSalvar]'); if (b) b.click(); } if (ev.key === 'Escape' && ev.target.id === 'ved-in') ACOES.vedCancelar(); });
-document.addEventListener('change', function (ev) { var el = ev.target.closest('[data-c]'); if (el && MUDANCAS[el.getAttribute('data-c')]) MUDANCAS[el.getAttribute('data-c')](el); });
+document.addEventListener('change', function (ev) { if (S.ed && /^ed-(nome|cat)$/.test(ev.target.id || '')) { lerEditar(); desenharEditar(); return; }
+   var el = ev.target.closest('[data-c]'); if (el && MUDANCAS[el.getAttribute('data-c')]) MUDANCAS[el.getAttribute('data-c')](el); });
+// cabeçalho compacto ao rolar
+window.addEventListener('scroll', function () { var r = window.scrollY > 48; if (r !== document.body.classList.contains('rolou')) document.body.classList.toggle('rolou', r); }, { passive: true });
 if (window.matchMedia) matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (S.tema === 'auto') { aplicarTema(); render(); } });
 
 // ------------------------------------------------------------------ desenho
@@ -3113,6 +3371,18 @@ function render() {
   app.className = 'com-nav';
   app.innerHTML = nav() + '<main class="tela' + (estreita ? ' estreita' : '') + ((S.pendentes || []).length ? ' com-pend' : '') + '">' + (telas[S.aba] || telaPainel)() + '</main>' + barraPendentes();
   if (S.aba === 'revisao') listrar(app);
+  if (S.aba === 'ajustes') marcarListasRemoviveis(app);
+  rolarBarras(app);
+}
+/** Listas dos Ajustes: o × de tirar só aparece depois de tocar em "Editar lista" (evita apagar com um toque perdido). */
+function marcarListasRemoviveis(raiz) {
+  S.listasEd = S.listasEd || {};
+  Array.prototype.forEach.call(raiz.querySelectorAll('.card'), function (c, idx) {
+    if (!c.querySelector('.ajuste .x[data-a^="tirar"]')) return;
+    var id = 'L' + idx, ed = !!S.listasEd[id], cab = c.querySelector('.cab');
+    c.classList.add('lista-rem'); if (ed) c.classList.add('editando');
+    if (cab) cab.insertAdjacentHTML('beforeend', '<button class="chip peq-chip lista-ed" data-a="editarLista" data-v="' + id + '">' + (ed ? 'Pronto' : 'Editar lista') + '</button>');
+  });
 }
 
 // ------------------------------------------------------------------ visão anual
@@ -3133,7 +3403,7 @@ function seletorMesAno(ref) {
   var ano = S.modoPainel === 'ano';
   var sel = ano ? '<span class="ma-txt">' + (S.anoSel || ref.ano) + '</span><select data-c="anoPainel" aria-label="Ano">' + anosDisponiveis().map(function (a) {
     return '<option value="' + a.ano + '"' + (a.ano === (S.anoSel || ref.ano) ? ' selected' : '') + '>' + esc(a.rotulo) + '</option>'; }).join('') + '</select>'
-    : '<span class="ma-txt">' + MES3[ref.mes - 1] + (ref.ano !== new Date().getFullYear() ? '/' + String(ref.ano).slice(2) : '') + '</span>' + seletorMes('mesPainel', ref).replace('class="seletor-mes"', 'class="ma-select"');
+    : '<span class="ma-txt">' + MES3[ref.mes - 1] + (ref.ano !== new Date().getFullYear() ? '/' + String(ref.ano).slice(2) : '') + '</span>' + seletorMes('mesPainel', ref, [mesDeHoje()]).replace('class="seletor-mes"', 'class="ma-select"');
   return '<div class="mesano"><button class="ma-seg' + (ano ? '' : ' ativo') + '" data-a="modoPainel" data-v="mes">Mês</button><button class="ma-seg' + (ano ? ' ativo' : '') + '" data-a="modoPainel" data-v="ano">Ano</button>' +
     '<label class="ma-sel">' + sel + '<span class="ma-seta" aria-hidden="true">▾</span></label></div>';
 }
@@ -3194,7 +3464,7 @@ function anPorCat(A, a, meses, mat) {
 function anRotMeses(ms) { if (!ms.length) return 'sem dados'; return ms.length === 12 ? 'ano inteiro' : ms.length === 1 ? MES3[ms[0] - 1] : MES3[ms[0] - 1] + '–' + MES3[ms[ms.length - 1] - 1]; }
 function anPct(a, b) { return b ? (a - b) / b : null; }
 function txtPct(p) { return p == null ? '—' : (p > 0 ? '+' : '') + num(p * 100, 0) + '%'; }
-function corPct(p, inverso) { if (p == null || Math.abs(p) < 0.005) return 'var(--suave)'; return (p > 0) !== !!inverso ? '#A32D2D' : '#0F6E56'; }
+function corPct(p, inverso) { if (p == null || Math.abs(p) < 0.005) return 'var(--suave)'; return (p > 0) !== !!inverso ? 'var(--alta)' : 'var(--baixa)'; }
 
 // ------------------------------------------------------------------ tela
 function telaAnual(h) {
@@ -3241,7 +3511,7 @@ function anResumo(A) {
   if (maior) h += '<div class="linha-valor"><span>Mês mais caro</span><span>' + MES3[maior.m - 1] + ' · ' + brl0(maior.v) + '</span></div><div class="linha-valor"><span>Mês mais barato</span><span>' + MES3[menor.m - 1] + ' · ' + brl0(menor.v) + '</span></div>';
   return h + '<span class="suave" style="font-size:12px">A diferença compara a média por mês (anos com meses diferentes ficam justos).</span></div>';
 }
-var COR_ANOS = ['#1D9E75', '#378ADD', '#D85A30'];
+var COR_ANOS = ['var(--marca)', '#378ADD', '#D85A30'];
 function anLinhas(A) {
   var anos = anCfg().modo === 'todos' ? A.anos.slice() : [A.ano - 1, A.ano];
   anos = anos.filter(function (a) { return (A.cobertura[a] || []).length; });
@@ -3254,8 +3524,8 @@ function anLinhas(A) {
   for (var m = 1; m <= 12; m++) svg += '<text x="' + x(m) + '" y="' + (H - 4) + '" text-anchor="middle" font-size="9" fill="var(--suave)">' + mesCap(MES3[m - 1]) + '</text>';
   ser.forEach(function (s, i) {
     var cor = COR_ANOS[Math.min(anos.length - 1 - i, 2)];
-    svg += '<polyline fill="none" stroke="' + cor + '" stroke-width="' + (i === anos.length - 1 ? 2.5 : 1.8) + '" stroke-linejoin="round" points="' + s.map(function (p) { return x(p.m) + ',' + y(p.v); }).join(' ') + '"/>';
-    s.forEach(function (p) { svg += '<circle cx="' + x(p.m) + '" cy="' + y(p.v) + '" r="2.4" fill="' + cor + '"><title>' + MES3[p.m - 1] + '/' + anos[i] + ': ' + brl0(p.v) + '</title></circle>'; });
+    svg += '<polyline fill="none" style="stroke:' + cor + '" stroke-width="' + (i === anos.length - 1 ? 2.5 : 1.8) + '" stroke-linejoin="round" points="' + s.map(function (p) { return x(p.m) + ',' + y(p.v); }).join(' ') + '"/>';
+    s.forEach(function (p) { svg += '<circle cx="' + x(p.m) + '" cy="' + y(p.v) + '" r="2.4" style="fill:' + cor + '"><title>' + MES3[p.m - 1] + '/' + anos[i] + ': ' + brl0(p.v) + '</title></circle>'; });
   });
   svg += '</svg>';
   var leg = anos.map(function (a, i) { var cor = COR_ANOS[Math.min(anos.length - 1 - i, 2)]; return '<span><i style="background:' + cor + '"></i>' + a + '</span>'; }).join('');
@@ -3287,7 +3557,7 @@ function anCategorias(A) {
   var lista = S.anCatsAbertas ? gs : gs.slice(0, 10);
   var vals = function (a, b, p) { return '<span class="dois-an"><b>' + brl0(a) + '</b>' + (temAnt ? (b ? '<small class="suave">' + (Y - 1) + ': ' + brl0(b) + '</small><b style="color:' + corPct(p) + '">' + txtPct(p) + '</b>' : '<small class="suave">nada em ' + (Y - 1) + '</small>') : '') + '</span>'; };
   return '<div class="card">' + cab('Categorias ano × ano', anDeQuem() + ' · ' + (temAnt ? anRotMeses(ms) + ' de ' + Y + ' × ' + (Y - 1) : anRotMeses(ms) + ' de ' + Y), true) +
-    (temAnt ? '<div class="leg-an"><span><i style="background:var(--marca)"></i>' + Y + '</span><span><i style="background:#9FE1CB"></i>' + (Y - 1) + '</span></div>' : '') +
+    (temAnt ? '<div class="leg-an"><span><i style="background:var(--marca)"></i>' + Y + '</span><span><i style="background:var(--marca);opacity:.38"></i>' + (Y - 1) + '</span></div>' : '') +
     lista.map(function (x) {
       var abre = x.subs.length > 1 || (x.subs[0] && !anMesmo(x.subs[0].nome, x.g)), ab = abre && S.anGrAb[x.g];
       return '<div class="cat-an' + (abre ? ' abre' : '') + '"' + (abre ? ' data-a="anGrupo" data-v="' + esc(x.g) + '" role="button" aria-expanded="' + !!ab + '"' : '') + '>' +
@@ -3309,7 +3579,7 @@ function anDentro(A) {
   return '<div class="card">' + cab('Por dentro da categoria', anDeQuem() + ' · mês a mês · ' + Y + ' × ' + (Y - 1), true) +
     '<select data-c="anCat" class="seletor-largo">' + cats.map(function (x) { return '<option value="' + esc(x) + '"' + (x === c ? ' selected' : '') + '>' + esc(anNomeCat(A, x)) + '</option>'; }).join('') + '</select>' +
     '<div class="barras-an">' + barras.map(function (b, i) { return '<div>' + (b[1] != null ? '<span class="ba" style="height:' + Math.round(b[1] / max * 100) + '%" title="' + MES3[i] + '/' + (Y - 1) + ': ' + brl0(b[1]) + '"></span>' : '') + (b[0] != null ? '<span class="by" style="height:' + Math.round(b[0] / max * 100) + '%" title="' + MES3[i] + '/' + Y + ': ' + brl0(b[0]) + '"></span>' : '') + '<small>' + mesCap(MES3[i]) + '</small></div>'; }).join('') + '</div>' +
-    '<div class="leg-an"><span><i style="background:var(--marca)"></i>' + Y + '</span><span><i style="background:#9FE1CB"></i>' + (Y - 1) + '</span></div>' +
+    '<div class="leg-an"><span><i style="background:var(--marca)"></i>' + Y + '</span><span><i style="background:var(--marca);opacity:.38"></i>' + (Y - 1) + '</span></div>' +
     '<div class="linha-valor"><span>' + anRotMeses(ms) + ' de ' + Y + '</span><b>' + brl0(tot) + ' · média ' + brl0(ms.length ? tot / ms.length : 0) + '</b></div>' +
     (mo.length ? '<div class="linha-valor"><span class="suave">' + anRotMeses(mo) + ' de ' + (Y - 1) + '</span><span class="suave">' + brl0(totO) + ' · média ' + brl0(totO / mo.length) + '</span></div>' : '') +
     (lojas.length ? '<b class="sub-an">Onde</b>' + lojas.map(function (x) { return '<div class="linha-valor"><span>' + esc(nomeBonito(x.l)) + '</span><span>' + brl0(x.t) + '</span></div>'; }).join('') : '') + '</div>';
@@ -3323,7 +3593,7 @@ function anCalor(A) {
     var vs = []; for (var m = 1; m <= 12; m++) vs.push(cob.indexOf(m) >= 0 ? anSomaMes(A, anMat(A), Y, m, function (x) { return x === c; }) : null);
     var vv = vs.filter(function (v) { return v != null; }), mx = Math.max.apply(null, [1].concat(vv)), mn = Math.min.apply(null, vv.length ? vv : [0]);
     var gc = anGrupo(A, c); h += '<span class="calor-nome">' + esc(gc.sub && !anMesmo(gc.sub, gc.grupo) ? gc.sub : gc.grupo) + '</span>' + vs.map(function (v, i) {
-      return v == null ? '<i class="vazio"></i>' : '<i style="background:rgba(29,158,117,' + (0.12 + 0.88 * (mx > mn ? (v - mn) / (mx - mn) : 1)).toFixed(2) + ')" title="' + esc(rotuloCat(c)) + ' · ' + MES3[i] + ': ' + brl0(v) + '"></i>';
+      return v == null ? '<i class="vazio"></i>' : '<i style="background:var(--marca);opacity:' + (0.12 + 0.88 * (mx > mn ? (v - mn) / (mx - mn) : 1)).toFixed(2) + '" title="' + esc(rotuloCat(c)) + ' · ' + MES3[i] + ': ' + brl0(v) + '"></i>';
     }).join('');
   });
   return h + '</div></div>';
@@ -3362,7 +3632,7 @@ function anPessoas(A) {
   return '<div class="card">' + cab('Por pessoa e repasse', anRotMeses(ms) + ' de ' + Y, true) +
     lin('Família no cartão XP', 'xp', 'pago pelo Trindade') + lin('Família no Santander', 'san', 'pago pela Thuany') +
     lin('Pessoal do Trindade', 'tri', Y >= 2026 ? 'aba pessoal + XP' : 'só o PESSOAL da XP') + lin('Pessoal da Thuany', 'thu', '"Meu" + pessoais no XP') +
-    (cY.nRep ? '<div class="linha-valor"><span>Repasses registrados <small class="suave">' + plural(cY.nRep, 'mês', 'meses') + '</small></span><span>' + brl0(cY.rep) + '</span></div>' : '<span class="suave" style="font-size:12px">Repasses: registre no painel do mês ("Repasse feito") para somar aqui.</span>') +
+    (cY.nRep ? '<div class="linha-valor"><span>Repasses registrados <small class="suave">' + plural(cY.nRep, 'mês', 'meses') + ' · ' + (cY.rep >= 0 ? 'Thuany → Trindade' : 'Trindade → Thuany') + ' no saldo</small></span><span>' + brl0(Math.abs(cY.rep)) + '</span></div>' : '<span class="suave" style="font-size:12px">Repasses: registre no painel do mês ("Repasse feito") para somar aqui.</span>') +
     '<span class="suave" style="font-size:12px">O pessoal do Trindade só tem a aba própria a partir de 2026; antes, só o total "PESSOAL" do XP.</span></div>';
 }
 /** Categorias pessoais com o mesmo nome para os dois; a coluna Família entra só onde há categoria correspondente. */
@@ -3426,9 +3696,9 @@ function anInflacao(A) {
   var meio = function (a, l) { return l.length ? a * 100 + l[Math.floor(l.length / 2)] : 0; }, ini = meio(Y - 1, mo), fim = meio(Y, ms), f = 1;
   Object.keys(A.ipca).forEach(function (k) { var p = k.split('-'), kk = +p[0] * 100 + +p[1]; if (kk > ini && kk <= fim) f *= 1 + A.ipca[k] / 100; });
   var ip = f - 1, real = sua == null ? null : (1 + sua) / f - 1;
-  return '<div class="card">' + cab('Sua inflação × IPCA', 'gasto médio por mês da família · ' + (Y - 1) + ' → ' + Y, true) +
-    '<div class="kpi-an tres"><div><small>Seu gasto</small><b style="color:' + corPct(sua) + '">' + txtPct(sua) + '</b></div><div><small>IPCA no período</small><b>' + txtPct(ip) + '</b></div><div><small>Descontada a inflação</small><b style="color:' + corPct(real) + '">' + txtPct(real) + '</b></div></div>' +
-    '<span class="suave" style="font-size:12px;line-height:1.4">"Seu gasto" compara a média por mês sem correção. "Descontada a inflação" tira o IPCA: negativo quer dizer que, descontada a inflação, a família gastou menos. IPCA do Banco Central (série 433), guardado na aba App_IPCA.</span></div>';
+  return '<div class="card">' + cab('Inflação da família × IPCA', 'gasto médio por mês da família · ' + (Y - 1) + ' → ' + Y, true) +
+    '<div class="kpi-an tres"><div><small>Gasto da família</small><b style="color:' + corPct(sua) + '">' + txtPct(sua) + '</b></div><div><small>IPCA no período</small><b>' + txtPct(ip) + '</b></div><div><small>Descontada a inflação</small><b style="color:' + corPct(real) + '">' + txtPct(real) + '</b></div></div>' +
+    '<span class="suave" style="font-size:12px;line-height:1.4">"Gasto da família" compara a média por mês sem correção. "Descontada a inflação" tira o IPCA: negativo quer dizer que, descontada a inflação, a família gastou menos. IPCA do Banco Central (série 433), guardado na aba App_IPCA.</span></div>';
 }
 function anGuardado(A) {
   var Y = A.ano, G = ((A.guardado[Y] || {}).m) || {}, ms = (A.cobertura[Y] || []).filter(function (m) { return G[m] != null; });
