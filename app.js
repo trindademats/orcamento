@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.0';
+var VERSAO_SITE = '0.7.1';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -3367,9 +3367,9 @@ function render() {
     return;
   }
   var telas = { painel: telaPainel, lancamentos: telaLancamentos, enviar: telaEnviar, revisao: telaRevisao, manual: telaManual, ajustes: telaAjustes };
-  var estreita = S.aba !== 'painel';
+  var estreita = S.aba !== 'painel', duas = S.aba === 'ajustes' || S.aba === 'manual';   // no computador, Ajustes e Manual em duas colunas
   app.className = 'com-nav';
-  app.innerHTML = nav() + '<main class="tela' + (estreita ? ' estreita' : '') + ((S.pendentes || []).length ? ' com-pend' : '') + '">' + (telas[S.aba] || telaPainel)() + '</main>' + barraPendentes();
+  app.innerHTML = nav() + '<main class="tela' + (estreita ? ' estreita' : '') + (duas ? ' duas' : '') + ((S.pendentes || []).length ? ' com-pend' : '') + '">' + (telas[S.aba] || telaPainel)() + '</main>' + barraPendentes();
   if (S.aba === 'revisao') listrar(app);
   if (S.aba === 'ajustes') marcarListasRemoviveis(app);
   rolarBarras(app);
