@@ -96,6 +96,38 @@ function colunaThuany_(anoAba, ano, mes) {
   return null;
 }
 
+/**
+ * Lê o cabeçalho de uma aba da Thuany (Lançamentos{yy}) e diz onde está cada mês.
+ *  - cab = linha 2 (ao menos A..Q); a = ano da aba; proximaExiste = a aba do ano seguinte já existe
+ *  - meses: { chaveMes: índice da coluna (0-based) }. O ano de cada coluna vem do cabeçalho: JAN26 vale 2026; sem número, vale o ano da aba
+ *    e, quando a sequência volta (DEZ -> JAN), o ano seguinte. Colunas do ano seguinte não contam quando a aba nova já existe.
+ *  - padrao: true quando a aba tem o formato de hoje (Descrição, Pessoa, Categoria, JAN..DEZ nas colunas D..O). Abas antigas
+ *    (a de 2024 começa em JUL e não tem Categoria) não são lidas como categoria nem abertas no editor.
+ */
+function colunasThuany_(cab, a, proximaExiste) {
+  var meses = {}, ant = -1, ano = a;
+  var padrao = norm_(cab[0]) === 'DESCRIÇÃO' && norm_(cab[1]) === 'PESSOA' && norm_(cab[2]) === 'CATEGORIA';
+  for (var c = 0; c < cab.length; c++) {
+    var m = String(cab[c]).trim().toUpperCase().match(/^([A-Z]{3})(\d{2})?$/); if (!m) continue;
+    var idx = MESES_ABREV.indexOf(m[1]); if (idx < 0) continue;
+    var anoCol;
+    if (m[2]) anoCol = 2000 + (+m[2]);
+    else { if (ant >= 0 && idx < ant) ano++; anoCol = ano; ant = idx; }
+    if (padrao && c < 3) continue;
+    if (anoCol > a && proximaExiste) continue;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
+    var kc = chaveMes_(anoCol, idx + 1);
+    if (meses[kc] == null) meses[kc] = c;   // cabeçalho repetido (ex.: sobra de outra tabela à direita): vale o primeiro
+  }
+  for (var i = 0; i < 12 && padrao; i++) if (String(cab[3 + i] || '').trim().toUpperCase().slice(0, 3) !== MESES_ABREV[i]) padrao = false;
+  return { meses: meses, padrao: padrao };
+}
+
+/** Layout de uma aba Lançamentos{yy} já aberta (lê só o cabeçalho). Veja colunasThuany_. */
+function layoutThuanyAba_(sh, a, proximaExiste) {
+  var cab = sh.getRange(LINHA_CAB_THUANY, 1, 1, 17).getValues()[0];
+  return colunasThuany_(cab, a, !!proximaExiste);
+}
+
 /** "dd/mm/yyyy" ou "yyyy-mm-dd" -> {ano, mes, dia} */
 function lerData_(s) {
   var t = String(s).trim(), m;
@@ -156,7 +188,7 @@ function erro_(codigo, mensagem) {
 if (typeof module !== 'undefined') {
   module.exports = { norm_: norm_, valorConcat_: valorConcat_, chaveAux_: chaveAux_, lerParcela_: lerParcela_, parcelaANO_: parcelaANO_,
     somarMeses_: somarMeses_, mesesRestantes_: mesesRestantes_, rotuloParcelado_: rotuloParcelado_, baseDoRotulo_: baseDoRotulo_,
-    totalDoRotulo_: totalDoRotulo_, colunaThuany_: colunaThuany_, lerData_: lerData_, dataTexto_: dataTexto_,
+    totalDoRotulo_: totalDoRotulo_, colunaThuany_: colunaThuany_, colunasThuany_: colunasThuany_, layoutThuanyAba_: layoutThuanyAba_, lerData_: lerData_, dataTexto_: dataTexto_,
     chaveDupXP_: chaveDupXP_, marcarDuplicados_: marcarDuplicados_, valoresProximos_: valoresProximos_, ajustarLinha_: ajustarLinha_ };
 }
 
@@ -1108,15 +1140,8 @@ function lerRegistrosThuany_(anos) {
     var sh = ss.getSheetByName(nomesDoAno_(a).abaThuany); if (!sh) return;
     var n = sh.getLastRow() - LINHA_DADOS + 1; if (n < 1) return;
     var proximaExiste = !!ss.getSheetByName(nomesDoAno_(a + 1).abaThuany);
-    var cab = sh.getRange(LINHA_CAB_THUANY, 1, 1, larg).getValues()[0];
-    var colMes = {};   // índice da coluna -> chaveMes
-    cab.forEach(function (h, c) {
-      if (c < 3) return;
-      var m = String(h).trim().toUpperCase().match(/^([A-Z]{3})(\d{2})?$/);
-      if (!m) return; var idx = MESES_ABREV.indexOf(m[1]); if (idx < 0) return;
-      if (m[2] && proximaExiste) return;   // depois da virada, JAN/FEV do ano seguinte valem na aba nova (não contar duas vezes)
-      colMes[c] = chaveMes_(m[2] ? 2000 + (+m[2]) : a, idx + 1);
-    });
+    var lay = layoutThuanyAba_(sh, a, proximaExiste), colMes = {};   // índice da coluna -> chaveMes
+    Object.keys(lay.meses).forEach(function (k) { colMes[lay.meses[k]] = +k; });
     var NV = novasThu_();
     sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l, i) {
       if (!l[0]) return;
@@ -1125,7 +1150,7 @@ function lerRegistrosThuany_(anos) {
         var x = l[c] === '' ? NaN : numero_(l[c]);
         if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true; }
       });
-      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: pessoaDaPlanilhaThu_(l[1], NV), categoria: catCanonica_(l[2]), valores: valores });
+      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: pessoaDaPlanilhaThu_(l[1], NV), categoria: lay.padrao ? catCanonica_(l[2]) : '', legado: !lay.padrao, valores: valores });
     });
   });
   return out;
@@ -2456,7 +2481,9 @@ function radarDe_(reg, familia, pessoais) {
     out.push({ ano: d.ano, mes: d.mes, id: 'X' + x.linha, destino: 'XP', linha: x.linha, anoAba: x.anoAba || d.ano, descricao: x.nome || x.estab, original: x.estab, valor: x.valor, categoria: x.categoria, selos: selos });
   });
   (reg.thuany || []).forEach(function (t) {
-    var ks = Object.keys(t.valores || {}).map(Number).sort(function (a, b) { return a - b; }); if (!ks.length) return;
+    if (t.legado) return;   // aba no formato antigo (ex.: Lançamentos24, sem Categoria): não dá para abrir no editor
+    // só os meses do ano da própria aba: JAN/FEV do ano seguinte abrem na aba nova; antes dela existir, não há onde abrir
+    var ks = Object.keys(t.valores || {}).map(Number).filter(function (k) { return Math.floor(k / 100) === t.ano; }).sort(function (a, b) { return a - b; }); if (!ks.length) return;
     var selos = selosThuany_(t.pessoa, t.categoria, fam); if (!selos.length) return;
     var k = ks[ks.length - 1], d = de(k);
     out.push({ ano: d.ano, mes: d.mes, id: 'T' + t.linha, destino: 'THUANY', linha: t.linha, anoAba: t.ano, descricao: t.descricao, original: t.descricao, valor: t.valores[k], categoria: t.categoria, pessoa: String(t.pessoa || '').trim(), selos: selos });

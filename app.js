@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.2';
+var VERSAO_SITE = '0.7.3';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -627,7 +627,7 @@ function categorias(p) {
     return h + '</div>';
   }).join('');
   return '<div class="card tab-cat" style="gap:6px">' + cab('Categorias', 'toque para abrir') +
-    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (c) { return c.toUpperCase(); }) + '</span><span>Méd 12m</span><span>%</span></div>' +
+    '<div class="lin tit"><span></span><span>Categoria</span><span class="sem-trilho"></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (c) { return c.toUpperCase(); }) + '</span><span>Méd 12m</span><span>%</span></div>' +
     linhas + '<a href="#" data-a="aba" data-v="lancamentos" style="border-top:1px solid var(--linha);padding-top:10px;font-size:13px;font-weight:600;text-align:center">Ver todos os lançamentos do mês →</a></div>';
 }
 
@@ -789,7 +789,7 @@ function pessoalTrindade(p) {
   S.abertosPes = S.abertosPes || {};
   h += '<button class="botao sec" data-a="classTri">Classificar gastos · nome, item e categoria</button>';
   h += '<div class="card tab-cat" style="gap:6px">' + cab('Categorias pessoais', 'toque para ver os gastos') +
-    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span><span>Média</span><span>Itens</span></div>' +
+    '<div class="lin tit"><span></span><span>Categoria</span><span class="sem-trilho"></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span><span>Média</span><span>Itens</span></div>' +
     (cats.length ? cats.map(function (c) {
       var ab = !!S.abertosPes[c.nome];
       var linha = '<div class="grupo"><button class="lin" data-a="abrirPes" data-v="' + esc(c.nome) + '" aria-expanded="' + ab + '"><span class="suave" style="font-size:11px">' + (ab ? '▾' : '▸') + '</span>' +
@@ -797,7 +797,7 @@ function pessoalTrindade(p) {
         '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
       if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + corpoCatPessoal(c, 'tri|' + c.nome, p.ref, function (i) {
         return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + (i.item ? ' · ' + esc(i.item) : '') + '</b><small>' + (i.data ? esc(String(i.data).slice(0, 5)) : '') +
-          (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
+          (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino && !i.legado ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
       }) + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
@@ -851,7 +851,7 @@ function pessoalThuany(p) {
   if (!pt.aClassificar.length) h += '<button class="botao sec" data-a="classThu">Classificar gastos · nome, item e categoria</button>';
   if (pt.aClassificar.length) h += '<div class="aviso" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span><b>' + pt.aClassificar.length + '</b> ' + (pt.aClassificar.length > 1 ? 'gastos dos últimos 12 meses estão' : 'gasto dos últimos 12 meses está') + ' com categoria sugerida ou sem categoria.</span><button class="botao peq" data-a="classThu">Classificar</button></div>';
   h += '<div class="card tab-cat" style="gap:6px">' + cab('Categorias pessoais', 'toque para ver os gastos') +
-    '<div class="lin tit"><span></span><span>Categoria</span><span></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span><span>Média</span><span>Itens</span></div>' +
+    '<div class="lin tit"><span></span><span>Categoria</span><span class="sem-trilho"></span><span>' + MES3[p.ref.mes - 1].replace(/^./, function (x) { return x.toUpperCase(); }) + '</span><span>Média</span><span>Itens</span></div>' +
     (cats.length ? cats.map(function (c) {
       var id = 'thu|' + c.nome, ab = !!S.abertosPes[id];
       var linha = '<div class="grupo"><button class="lin" data-a="abrirPes" data-v="' + esc(id) + '" aria-expanded="' + ab + '"><span class="suave" style="font-size:11px">' + (ab ? '▾' : '▸') + '</span>' +
@@ -859,7 +859,7 @@ function pessoalThuany(p) {
         '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
       if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + corpoCatPessoal(c, id, p.ref, function (i) {
         return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + (i.item ? ' · ' + esc(i.item) : '') + '</b><small>' + (parcelaReal(i.parcela) ? esc(i.parcela) : '') +
-          (i.sugerida ? (parcelaReal(i.parcela) ? ' · ' : '') + 'categoria sugerida' : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
+          (i.sugerida ? (parcelaReal(i.parcela) ? ' · ' : '') + 'categoria sugerida' : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino && !i.legado ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
       }) + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
@@ -1098,7 +1098,7 @@ function itemLanc(i, noGrupo) {
       (i.original && i.original !== i.descricao ? '<div class="l"><span class="suave">Na fatura</span><span style="text-align:right;overflow-wrap:anywhere">' + esc(i.original) + '</span></div>' : '') +
       (i.subitens || []).map(function (s) { return '<div class="l"><span>' + esc(s.data ? String(s.data).slice(0, 5) + ' · ' : '') + esc(s.descricao) + '</span><span class="v">' + brl(s.valor) + '</span></div>'; }).join('') +
       (i.item ? '<div class="l"><span class="suave">Item</span><span>' + esc(i.item) + '</span></div>' : '') +
-      '<button class="botao sec peq" style="margin-top:6px" data-a="editarTudo">✎ Editar lançamento</button></div>';
+      (i.legado ? '<div class="l"><span class="suave">Aba no formato antigo: só leitura</span></div>' : '<button class="botao sec peq" style="margin-top:6px" data-a="editarTudo">✎ Editar lançamento</button>') + '</div>';
   }
   return h + '</div>';
 }
@@ -1169,7 +1169,8 @@ function iniciarEditar(i, ref) {
 function editarLancamentoEm(destino, ano, linha, ref) {
   comCarga('Abrindo o lançamento…', api('lancamentos', { ano: ref.ano, mes: ref.mes })).then(function (L) {
     var i = L.itens.filter(function (x) { return x.destino === destino && Number(x.linha) === Number(linha); })[0];
-    render(); if (!i) { toast('Não achei este lançamento em ' + nomeMes(ref) + '.'); return; }
+    render(); if (!i) { toast('Este lançamento não está mais em ' + nomeMes(ref) + ' (a planilha mudou). Atualize a tela.'); return; }
+    if (i.legado) { toast('Este lançamento está numa aba no formato antigo: só leitura.'); return; }
     if (!i.ano) i.ano = ref.ano;
     i.refMes = ref.mes;
     iniciarEditar(i, ref);

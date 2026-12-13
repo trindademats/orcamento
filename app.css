@@ -90,9 +90,12 @@ button { font-family: inherit; color: inherit; }
 .arq-ico.feito { cursor: default; }
 .arq-ico i { position: absolute; top: -7px; right: -7px; width: 17px; height: 17px; border-radius: 50%; background: #16C25B; color: #FFFFFF;
   font-style: normal; font-size: 10px; line-height: 17px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
-.tab-cat .lin { display: grid; grid-template-columns: 14px 98px minmax(0,1fr) 50px 46px 38px; gap: 6px; align-items: center; }
+.tab-cat { container-type: inline-size; }
+/* as colunas seguem a largura do próprio card (celular, Painel em duas colunas, tela cheia): estreito = sem a barrinha; largo = barra e nome maiores */
+.tab-cat .lin { display: grid; grid-template-columns: 14px minmax(0,1fr) 48px 44px 38px; gap: 5px; align-items: center; }
+.tab-cat .lin .trilho, .tab-cat .lin .sem-trilho { display: none; }
 .tab-cat .tit { font-size: 11px; color: var(--suave); }
-.tab-cat .tit span:nth-child(n+4) { text-align: right; }
+.tab-cat .tit span:nth-child(n+4) { text-align: right; white-space: nowrap; }
 .tab-cat .grupo { border-top: 1px solid var(--linha); }
 .tab-cat button.lin { font-size: 13px; padding: 8px 0; min-height: 44px; background: none; border: 0; text-align: left; width: 100%; cursor: pointer; }
 .tab-cat .nome { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -102,9 +105,19 @@ button { font-family: inherit; color: inherit; }
 .trilho { height: 8px; background: var(--trilho); border-radius: 4px; display: block; overflow: hidden; }
 .trilho > i { display: block; height: 100%; background: var(--barra); border-radius: 4px; }
 .subs { background: var(--bg); border-radius: 10px; padding: 8px 10px; margin: 0 0 8px; display: flex; flex-direction: column; gap: 6px; }
-.subs .s { display: grid; grid-template-columns: 94px minmax(0,1fr) 54px 62px; gap: 6px; align-items: center; font-size: 12px; }
-.subs .s .trilho { height: 6px; }
+.subs .s { display: grid; grid-template-columns: minmax(0,1fr) 54px 62px; gap: 6px; align-items: center; font-size: 12px; }
+.subs .s .trilho { height: 6px; display: none; }
 .subs .s span:nth-child(n+3) { text-align: right; font-weight: 600; white-space: nowrap; }
+@container (min-width: 310px) {
+  .tab-cat .lin { grid-template-columns: 14px 98px minmax(0,1fr) 50px 46px 38px; }
+  .tab-cat .lin .trilho, .tab-cat .lin .sem-trilho { display: block; }
+  .subs .s { grid-template-columns: 94px minmax(0,1fr) 54px 62px; }
+  .subs .s .trilho { display: block; }
+}
+@container (min-width: 520px) {
+  .tab-cat .lin { grid-template-columns: 14px 150px minmax(0,1fr) 80px 76px 48px; }
+  .subs .s { grid-template-columns: 170px minmax(0,1fr) 80px 80px; }
+}
 .subs .rodape { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--suave); }
 
 .linha-valor { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--suave); }
@@ -229,8 +242,6 @@ select { appearance: auto; }
   .toast { bottom: 24px; }
   .fundo { align-items: center; }
   .folha { border-radius: 18px; }
-  .tab-cat .lin { grid-template-columns: 14px 150px minmax(0,1fr) 80px 76px 48px; }
-  .subs .s { grid-template-columns: 170px minmax(0,1fr) 80px 80px; }
 }
 @media (max-width: 959px) { .tela .grade > div { display: contents; } .tela .grade { display: contents; } }
 /* Painel da família: mesma ordem do celular; no computador as duas colunas são equilibradas por equilibrarGrade() */
