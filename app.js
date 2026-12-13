@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.4';
+var VERSAO_SITE = '0.7.5';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -302,7 +302,7 @@ function nav() {
   var itens = [['painel', 'Painel'], ['enviar', 'Lançar'], ['lancamentos', 'Lançamentos'], ['manual', 'Manual'], ['ajustes', 'Ajustes']];
   var atual = S.aba === 'revisao' ? 'enviar' : S.aba === 'radar' ? 'lancamentos' : S.aba;
   return '<nav class="nav"><span class="marca-app">Orçamento Familiar</span>' + itens.map(function (i) {
-    return '<button data-a="aba" data-v="' + i[0] + '" class="' + (atual === i[0] ? 'ativo' : '') + '">' + icone(i[0]) + '<span>' + i[1] + '</span>' + (i[0] === 'lancamentos' ? selosRadarNav() : '') + '</button>';
+    return '<button data-a="aba" data-v="' + i[0] + '" class="' + (atual === i[0] ? 'ativo' : '') + '">' + icone(i[0]) + '<span class="rt">' + i[1] + '</span>' + (i[0] === 'lancamentos' ? selosRadarNav() : '') + '</button>';
   }).join('') + '</nav>';
 }
 function caixaCarga() { return '<div class="carregando"><div class="roda"></div>' + esc(S.ocupado) + '</div>'; }
@@ -413,7 +413,7 @@ function buscarRadar() {
 function selosRadarNav() {
   var R = radarAtual(); if (!R) return '';
   var c = radarContar(R.itens); if (!c.grave && !c.estat) return '';
-  return '<span class="rd-pts">' + (c.grave ? '<i class="rd-p g">' + c.grave + '</i>' : '') + (c.estat ? '<i class="rd-p e">' + c.estat + '</i>' : '') + '</span>' +
+  return '<span class="rd-pts">' + (c.grave ? '<i class="rd-n g">' + c.grave + '</i>' : '') + (c.estat ? '<i class="rd-n e">' + c.estat + '</i>' : '') + '</span>' +
     '<b class="rd-bd ' + (c.grave ? 'g' : 'e') + '">' + (c.grave || c.estat) + '</b>';
 }
 /** Faixa fixa de Lançamentos: o estado do mês aberto. */
@@ -488,6 +488,15 @@ function radarSecao(R, itens, grave) {
 function telaRadar() {
   var R = radarAtual(), h = topo('Lançamentos', 'Radar', '<button class="chip" data-a="radarVoltar">‹ Voltar</button>');
   if (!R) { buscarRadar(); return h + '<div class="carregando"><div class="roda"></div>Conferindo as categorias…</div>'; }
+  // enquanto algo roda (abrir um lançamento, salvar, reler o radar) a lista fica travada e o aviso aparece por cima: nada de clique sem resposta
+  var msg = S.ocupado || (!S.radar ? 'Atualizando o radar…' : ''), blq = !!msg;
+  if (blq) h += '<div class="rd-ocupado" role="status"><i class="roda mini"></i><span>' + esc(msg) + '</span></div>';
+  if (S.radarSalvo) h += '<div class="rd-salvo" role="status">✓ ' + esc(S.radarSalvo) + '</div>';
+  var corpo = telaRadarCorpo(R);
+  return h + (blq ? '<div class="rd-bloq">' + corpo + '</div>' : corpo);
+}
+function telaRadarCorpo(R) {
+  var h = '';
   var anos = {}; R.itens.forEach(function (i) { anos[i.ano] = 1; }); anos[mesDeHoje().ano] = 1;
   var lista = Object.keys(anos).map(Number).sort(function (a, b) { return a - b; });
   var sel = S.radarAno === undefined || S.radarAno === 'todos' ? 'todos' : S.radarAno, tot = radarContar(R.itens);
@@ -503,14 +512,16 @@ function telaRadar() {
   return h;
 }
 function radarSalvar(id) {
+  if (S.ocupado || S.radarSalvando) return;   // um comando por vez: o servidor só aceita uma gravação de cada vez
   var R = radarAtual(), cat = (S.radarSel || {})[id]; if (!R || !cat) { toast('Escolha a categoria.'); return; }
   var itens = R.itens.filter(function (i) { return i.grupo === id; }); if (!itens.length) return;
-  var y = window.scrollY;
-  comCarga('Salvando a categoria em ' + plural(itens.length, 'compra', 'compras') + '…', api('categorizarRadar', { categoria: cat, itens: itens.map(function (i) { return { destino: i.destino, ano: i.anoAba, linha: i.linha, original: i.original, lista: i.lista }; }) })).then(function (r) {
-    S.lanc = null; S.anual = null; if (S.radarSel) delete S.radarSel[id];
+  var y = window.scrollY, rot = rotuloCat(cat) || cat; S.radarSalvando = true; S.radarSalvo = null;
+  comCarga('Salvando “' + rot + '” em ' + plural(itens.length, 'compra', 'compras') + '… pode levar alguns segundos', api('categorizarRadar', { categoria: cat, itens: itens.map(function (i) { return { destino: i.destino, ano: i.anoAba, linha: i.linha, original: i.original, lista: i.lista }; }) })).then(function (r) {
+    S.radarSalvando = false; S.lanc = null; S.anual = null; if (S.radarSel) delete S.radarSel[id];
+    if (S.radarVelho) S.radarVelho = { itens: S.radarVelho.itens.filter(function (i) { return i.grupo !== id; }), listas: S.radarVelho.listas };   // some da lista na hora; o radar real chega logo em seguida
+    S.radarSalvo = 'Categoria “' + rot + '” salva em ' + plural(r.feitos, 'compra', 'compras') + '.' + (r.pulados ? ' ' + plural(r.pulados, 'não confere', 'não conferem') + ' com a planilha e ficou de fora.' : '');
     render(); window.scrollTo(0, y);
-    toast('Categoria “' + (rotuloCat(cat) || cat) + '” salva em ' + plural(r.feitos, 'compra', 'compras') + '.' + (r.pulados ? ' ' + plural(r.pulados, 'não confere', 'não conferem') + ' com a planilha e ficaram de fora.' : ''));
-  }, function () { render(); });
+  }, function () { S.radarSalvando = false; render(); });
 }
 /** O mês do calendário (o mês em aberto também aparece na lista do painel). */
 function mesDeHoje() { var d = new Date(); return { ano: d.getFullYear(), mes: d.getMonth() + 1 }; }
@@ -3007,8 +3018,8 @@ var ACOES = {
       S.lojaOk = g.id; S.lanc = null; render(); window.scrollTo(0, y);
     });
   },
-  radarAbrir: function (el) { var v = el.getAttribute('data-v'); S.radarDe = S.aba === 'radar' ? S.radarDe : S.aba; S.radarAno = v === 'todos' ? 'todos' : +v; S.aba = 'radar'; render(); window.scrollTo(0, 0); },
-  radarVoltar: function () { S.aba = S.radarDe || 'lancamentos'; render(); window.scrollTo(0, 0); },
+  radarAbrir: function (el) { S.radarSalvo = null; var v = el.getAttribute('data-v'); S.radarDe = S.aba === 'radar' ? S.radarDe : S.aba; S.radarAno = v === 'todos' ? 'todos' : +v; S.aba = 'radar'; render(); window.scrollTo(0, 0); },
+  radarVoltar: function () { S.radarSalvo = null; S.aba = S.radarDe || 'lancamentos'; render(); window.scrollTo(0, 0); },
   radarAnoSel: function (el) { var v = el.getAttribute('data-v'); S.radarAno = v === 'todos' ? 'todos' : +v; render(); },
   radarAbrirGrupo: function (el) { var id = el.getAttribute('data-v'); S.radarAbertos = S.radarAbertos || {}; S.radarAbertos[id] = !S.radarAbertos[id]; var y = window.scrollY; render(); window.scrollTo(0, y); },
   radarSalvar: function (el) { radarSalvar(el.getAttribute('data-v')); },
