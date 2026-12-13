@@ -12,7 +12,7 @@ function envioVazio() { return { csv: null, pdf: null, prints: [], nu: null, mai
 var S = {
   token: null, usuario: null, config: null, categorias: [], meses: [], painel: null,
   ref: null, aba: 'painel', visao: 'familia', abertos: {}, compSel: 0,
-  lanc: null, lancFiltro: { origem: 'Todos', pessoa: 'Todas', busca: '', radar: false }, lancAberto: null,
+  lanc: null, lancFiltro: { origem: 'Todos', pessoa: 'Todas', busca: '' }, lancAberto: null,
   envio: envioVazio(), envioRef: null, rev: null, resultado: null,
   fixos: null, manual: { quemPagou: 'Trindade', pessoa: 'Família', forma: 'Dinheiro', parcelas: 1 },
   tema: lerLocal('tema') || 'auto', ocupado: null, erro: null
@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.3';
+var VERSAO_SITE = '0.7.4';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -141,9 +141,9 @@ function icone(n, t) { return '<svg width="' + (t || 22) + '" height="' + (t || 
 // ------------------------------------------------------------------ API
 
 var ACOES_QUE_GRAVAM = { editarLoja: 1, juntarLojas: 1, aplicarEvento: 1, renomearPessoasThuany: 1, salvarItem: 1, salvarClassificacao: 1, renomearPessoalComPrevia: 1, unificarCategorias: 1, renomearCatThuany: 1, editarFixoDoMes: 1, salvarCatThuany: 1, definirEvento: 1, redefinir: 1, redefinirVarios: 1, lancarRevisao: 1, lancarManual: 1, lancarFixos: 1, editarLancamento: 1, desfazer: 1, salvarConfig: 1, registrarRepasse: 1,
-  parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1, mudarValor: 1, separarCompraXP: 1, atualizarDados: 1 };
+  parteA: 1, virarAno: 1, criarCategoria: 1, renomearCategoria: 1, excluirCategoria: 1, mudarValor: 1, separarCompraXP: 1, atualizarDados: 1, categorizarRadar: 1 };
 function api(acao, dados) {
-  if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) { limparCachePainel(); S.radar = null; }
+  if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) { limparCachePainel(); if (S.radar) S.radarVelho = S.radar; S.radar = null; S.radarGer = (S.radarGer || 0) + 1; }
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular) && !MOCK) { clearTimeout(S.tAquecer); S.tAquecer = setTimeout(function () { api('aquecer', { ano: (S.ref || {}).ano }).catch(function () { }); }, 5000); }
   if (MOCK) return window.MockAPI(acao, dados || {});
   return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }) })
@@ -300,9 +300,9 @@ function seloItem(i) {
 }
 function nav() {
   var itens = [['painel', 'Painel'], ['enviar', 'Lançar'], ['lancamentos', 'Lançamentos'], ['manual', 'Manual'], ['ajustes', 'Ajustes']];
-  var atual = S.aba === 'revisao' ? 'enviar' : S.aba;
+  var atual = S.aba === 'revisao' ? 'enviar' : S.aba === 'radar' ? 'lancamentos' : S.aba;
   return '<nav class="nav"><span class="marca-app">Orçamento Familiar</span>' + itens.map(function (i) {
-    return '<button data-a="aba" data-v="' + i[0] + '" class="' + (atual === i[0] ? 'ativo' : '') + '">' + icone(i[0]) + '<span>' + i[1] + '</span></button>';
+    return '<button data-a="aba" data-v="' + i[0] + '" class="' + (atual === i[0] ? 'ativo' : '') + '">' + icone(i[0]) + '<span>' + i[1] + '</span>' + (i[0] === 'lancamentos' ? selosRadarNav() : '') + '</button>';
   }).join('') + '</nav>';
 }
 function caixaCarga() { return '<div class="carregando"><div class="roda"></div>' + esc(S.ocupado) + '</div>'; }
@@ -342,6 +342,7 @@ function telaPainel() {
   if (S.ocupado) return h + caixaCarga();
   if (S.visao === 'eventos') return h + caixaErro() + painelEventos();
   h += situacaoArquivos(p) + caixaErro();
+  var faixaRd = S.visao === 'familia' ? faixaRadarPainelMes(p.ref) : '';
   if ((S.visao === 'trindade' || S.visao === 'thuany') && !p.pessoais) return h + '<div class="carregando"><div class="roda"></div>carregando…</div>';
   if (S.visao === 'trindade') return h + pessoalTrindade(p);
   if (S.visao === 'thuany') return h + pessoalThuany(p);
@@ -354,7 +355,7 @@ function telaPainel() {
     ondeSeCome(p), cardEventos(p.eventos, 'fam'), cardRanking(an, 'família · ' + MESES[p.ref.mes - 1].toLowerCase()),
     an ? cardComprometido(an.mensal, 'Comprometido × novo · família') : '', cardTerminam(an), compromissos(p), cardAssinaturas(p)];
   // a ordem é a do celular; no computador os quadros se repartem em duas colunas, sempre pondo o próximo na coluna mais baixa (equilibrarGrade)
-  return h + kpis(pv) + chipsEv + alertaParcelasPainel(p) + '<div class="grade-o"><div class="gcol">' +
+  return h + faixaRd + kpis(pv) + chipsEv + alertaParcelasPainel(p) + '<div class="grade-o"><div class="gcol">' +
     ordem.map(function (c, n) { return c ? '<div class="gi" data-ord="' + n + '">' + c + '</div>' : ''; }).join('') + '</div><div class="gcol"></div></div>';
 }
 
@@ -388,30 +389,129 @@ function situacaoArquivos(p) {
   return '<div class="arquivos">' + botoes + (falta ? '<span class="suave" style="font-size:12px">' + (falta === 1 ? 'falta 1 item' : 'faltam ' + falta + ' itens') + '</span>' : '') + '</div>';
 }
 
-/** Fora do radar: agrupado por mês, do mais novo para o mais antigo; tocar abre o editor no mês da compra. */
-function radarDoMes(itens, ref) { return itens.filter(function (i) { return i.ano === ref.ano && i.mes === ref.mes; }); }
-function telaRadar(itens, busca) {
-  var todos = !!S.radarTodos, doMes = radarDoMes(itens, S.ref), base = todos ? itens : doMes;
-  var q = norm(busca || ''), lista = base.filter(function (i) { return !q || norm([i.descricao, i.original, i.categoria, i.selos.join(' ')].join(' ')).indexOf(q) >= 0; });
-  var h = '<div class="chips peq"><button class="chip ' + (!todos ? 'ativo' : '') + '" data-a="radarTodos" data-v="0">Este mês · ' + doMes.length + '</button><button class="chip ' + (todos ? 'ativo' : '') + '" data-a="radarTodos" data-v="1">Todos os meses · ' + itens.length + '</button></div>' +
-    '<div class="info" style="font-size:12.5px;line-height:1.45">Lançamentos ' + (todos ? 'de todos os meses' : 'de ' + nomeMes(S.ref)) + ' que ficam de fora de alguma conta (rateio, total do painel ou categoria). Toque para corrigir.</div>';
-  if (!lista.length) return h + '<div class="card"><span class="suave">Nada fora do radar' + (todos ? '' : ' neste mês') + '.</span></div>';
-  var por = {}, ordem = [];
-  lista.forEach(function (i) { var k = i.ano * 100 + i.mes; if (!por[k]) { por[k] = []; ordem.push(k); } por[k].push(i); });
-  ordem.sort(function (a, b) { return b - a; });
-  var orig = { XP: 'XP', THUANY: 'Planilha da Thuany', PESSOAL: 'Pessoal Trindade' };
-  return h + ordem.map(function (k) {
-    var r = { ano: Math.floor(k / 100), mes: k % 100 };
-    return '<div class="card">' + cab(nomeMes(r), plural(por[k].length, 'lançamento', 'lançamentos'), true) +
-      por[k].map(function (i) {
-        return '<button class="item clicavel radar-it" data-a="abrirRadar" data-v="' + [r.ano, r.mes, i.destino, i.anoAba || r.ano, i.linha].join('|') + '"><div class="meio"><b>' + esc(i.descricao) + '</b>' +
-          '<small>' + orig[i.destino] + (i.categoria ? ' · ' + esc(i.categoria) : '') + '</small><span class="selos">' + i.selos.map(function (s) { return '<span class="selo-radar">' + esc(s) + '</span>'; }).join('') + '</span>' +
-          (pendenteDe({ destino: i.destino, ano: i.anoAba || r.ano, linha: i.linha, refMes: r.mes }) ? '<span class="tag-pend">alterado · falta salvar</span>' : '') + '</div>' +
-          '<span class="valor">' + brl(i.valor) + '</span></button>';
-      }).join('') + '</div>';
-  }).join('');
+/** Radar: toda compra precisa de categoria. Grave = repasse/total da família errado; estatística = compra pessoal sem categoria. */
+function radarAtual() { return S.radar || S.radarVelho || null; }
+function radarContar(itens, filtro) {
+  var c = { grave: 0, estat: 0 };
+  (itens || []).forEach(function (i) { if (filtro && !filtro(i)) return; c[i.gravidade === 'grave' ? 'grave' : 'estat']++; });
+  return c;
 }
-function MOCK_SEM_RADAR() { return false; }
+/** Busca o radar sem travar a tela; some o resultado antigo se algo foi gravado no meio do caminho. */
+function buscarRadar() {
+  if (S.radar || S.radarCarregando || !S.usuario) return;
+  if (S.radarFalhou && Date.now() - S.radarFalhou < 30000) return;
+  S.radarCarregando = true; var g = S.radarGer || 0;
+  api('foraDoRadar', {}).then(function (r) {
+    S.radarCarregando = false;
+    if (g !== (S.radarGer || 0)) { buscarRadar(); return; }
+    S.radar = r; S.radarVelho = null;
+    var a = document.activeElement;
+    if (!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) && !S.ed) render();
+  }, function () { S.radarCarregando = false; S.radarFalhou = Date.now(); });
+}
+/** Contador do menu (todos os anos): bolinha vermelha = grave, amarela = estatística. */
+function selosRadarNav() {
+  var R = radarAtual(); if (!R) return '';
+  var c = radarContar(R.itens); if (!c.grave && !c.estat) return '';
+  return '<span class="rd-pts">' + (c.grave ? '<i class="rd-p g">' + c.grave + '</i>' : '') + (c.estat ? '<i class="rd-p e">' + c.estat + '</i>' : '') + '</span>' +
+    '<b class="rd-bd ' + (c.grave ? 'g' : 'e') + '">' + (c.grave || c.estat) + '</b>';
+}
+/** Faixa fixa de Lançamentos: o estado do mês aberto. */
+function faixaRadarLanc() {
+  var R = radarAtual();
+  if (!R) return '<div class="rd-faixa neutra"><span class="rd-txt">Conferindo as categorias…</span></div>';
+  var ref = S.ref, doMes = R.itens.filter(function (i) { return i.ano === ref.ano && i.mes === ref.mes; }), c = radarContar(doMes), fora = R.itens.length - doMes.length, cls, txt;
+  if (c.grave) { cls = 'grave'; txt = '<b>● ' + plural(c.grave, 'grave', 'graves') + '</b>' + (c.estat ? ', ' + c.estat + ' sem categoria' : '') + ' · repasse incompleto'; }
+  else if (c.estat) { cls = 'estat'; txt = '<b>●</b> ' + plural(c.estat, 'compra sem categoria', 'compras sem categoria') + ' neste mês'; }
+  else if (fora) { cls = 'ok'; txt = '✓ Este mês está certo · ' + fora + ' em outros meses'; }
+  else { cls = 'ok'; txt = '✓ Tudo categorizado neste mês'; }
+  return '<button class="rd-faixa ' + cls + '" data-a="radarAbrir" data-v="todos"><span class="rd-txt">' + txt + '</span><span class="rd-seta">Radar ›</span></button>';
+}
+/** Painel · mês: só aparece se existe item grave no mês (o repasse está errado). */
+function faixaRadarPainelMes(ref) {
+  var R = radarAtual(); if (!R) return '';
+  var c = radarContar(R.itens, function (i) { return i.ano === ref.ano && i.mes === ref.mes; });
+  if (!c.grave) return '';
+  return '<button class="rd-faixa grave" data-a="radarAbrir" data-v="' + ref.ano + '"><span class="rd-txt"><b>● ' + plural(c.grave, 'compra grave', 'compras graves') + '</b> neste mês · repasse incompleto</span><span class="rd-seta">Corrigir ›</span></button>';
+}
+/** Painel · ano: as duas contagens do ano, se houver qualquer pendência. */
+function faixaRadarPainelAno(ano) {
+  var R = radarAtual(); if (!R) return '';
+  var c = radarContar(R.itens, function (i) { return i.ano === ano; });
+  if (!c.grave && !c.estat) return '';
+  var t = [];
+  if (c.grave) t.push('<b class="g">● ' + plural(c.grave, 'grave', 'graves') + '</b>');
+  if (c.estat) t.push('<b class="e">● ' + c.estat + '</b> sem categoria');
+  return '<button class="rd-faixa ' + (c.grave ? 'grave' : 'estat') + '" data-a="radarAbrir" data-v="' + ano + '"><span class="rd-txt">' + t.join(' · ') + ' em ' + ano + '</span><span class="rd-seta">Radar ›</span></button>';
+}
+function radarOrigem(i) { return { XP: 'Fatura XP', THUANY: 'Planilha da Thuany', PESSOAL: 'Pessoal Trindade' }[i.destino] || ''; }
+function radarLinha(i) {
+  var r = { ano: i.ano, mes: i.mes };
+  return '<button class="item clicavel radar-it" data-a="abrirRadar" data-v="' + [r.ano, r.mes, i.destino, i.anoAba || r.ano, i.linha].join('|') + '"><div class="meio"><b>' + esc(i.descricao) + '</b>' +
+    '<small>' + esc(MESES[r.mes - 1].slice(0, 3)) + '/' + r.ano + ' · ' + radarOrigem(i) + (i.categoria ? ' · ' + esc(i.categoria) : '') + '</small>' +
+    '<span class="selos">' + (i.selos || []).map(function (s) { return '<span class="selo-radar' + (i.gravidade === 'grave' ? ' grave' : '') + '">' + esc(s) + '</span>'; }).join('') + '</span>' +
+    (pendenteDe({ destino: i.destino, ano: i.anoAba || r.ano, linha: i.linha, refMes: r.mes }) ? '<span class="tag-pend">alterado · falta salvar</span>' : '') + '</div>' +
+    '<span class="valor">' + brl(i.valor) + '</span></button>';
+}
+function radarOpcoes(R, lista, sel) {
+  var l = (R.listas && R.listas[lista]) || [];
+  return '<option value="">Escolha a categoria</option>' + l.map(function (c) { return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(rotuloCat(c) || c) + '</option>'; }).join('');
+}
+/** Uma loja que se repete: escolhe a categoria uma vez e salva em todas as compras. */
+function radarGrupo(R, g) {
+  var aberto = !!(S.radarAbertos || {})[g.id], sel = (S.radarSel || {})[g.id] || '', total = g.itens.reduce(function (s, x) { return s + x.valor; }, 0);
+  var dest = { familia: 'Família', trindade: 'Pessoal Trindade', thuany: 'Pessoal Thuany' }[g.lista];
+  return '<div class="card rd-grupo"><div class="rd-gcab"><div class="meio"><b>' + esc(g.nome) + '</b><small>' + plural(g.itens.length, 'compra', 'compras') + ' · ' + brl(total) + ' · ' + esc(dest) + '</small></div>' +
+    '<button class="chip peq-chip" data-a="radarAbrirGrupo" data-v="' + esc(g.id) + '">' + (aberto ? 'Esconder' : 'Ver compras') + '</button></div>' +
+    '<div class="rd-gacao"><select data-c="radarCat" data-v="' + esc(g.id) + '" aria-label="Categoria de ' + esc(g.nome) + '">' + radarOpcoes(R, g.lista, sel) + '</select>' +
+    '<button class="botao peq" data-a="radarSalvar" data-v="' + esc(g.id) + '"' + (sel ? '' : ' disabled') + '>Salvar nas ' + g.itens.length + ' compras</button></div>' +
+    (aberto ? g.itens.map(radarLinha).join('') : '') + '</div>';
+}
+function radarSecao(R, itens, grave) {
+  var titulo = grave ? '<span class="rd-bol g">●</span> Graves · repasse incompleto' : '<span class="rd-bol e">●</span> Estatística · sem categoria';
+  var h = '<div class="rd-sec ' + (grave ? 'g' : 'e') + '"><b>' + titulo + '</b><span>' + itens.length + '</span></div>';
+  var por = {}; itens.forEach(function (i) { (por[i.grupo] = por[i.grupo] || []).push(i); });
+  var grupos = [], soltos = [];
+  Object.keys(por).forEach(function (k) {
+    var l = por[k]; if (l.length >= 2) grupos.push({ id: k, nome: nomeBonito(String(l[0].descricao || k.split('|')[0]).replace(/\s*\(\s*\d+\s*de\s*\d+\s*\)\s*$/i, '').replace(/\s+\d+\s*x\s*(\([^)]*\))?\s*$/i, '')), lista: l[0].lista, itens: l }); else soltos.push(l[0]);
+  });
+  grupos.sort(function (a, b) { return b.itens.length - a.itens.length; });
+  h += grupos.map(function (g) { return radarGrupo(R, g); }).join('');
+  var mes = {}, ordem = [];
+  soltos.forEach(function (i) { var k = i.ano * 100 + i.mes; if (!mes[k]) { mes[k] = []; ordem.push(k); } mes[k].push(i); });
+  ordem.sort(function (a, b) { return b - a; });
+  h += ordem.map(function (k) {
+    return '<div class="card">' + cab(nomeMes({ ano: Math.floor(k / 100), mes: k % 100 }), plural(mes[k].length, 'compra', 'compras'), true) + mes[k].map(radarLinha).join('') + '</div>';
+  }).join('');
+  return h;
+}
+function telaRadar() {
+  var R = radarAtual(), h = topo('Lançamentos', 'Radar', '<button class="chip" data-a="radarVoltar">‹ Voltar</button>');
+  if (!R) { buscarRadar(); return h + '<div class="carregando"><div class="roda"></div>Conferindo as categorias…</div>'; }
+  var anos = {}; R.itens.forEach(function (i) { anos[i.ano] = 1; }); anos[mesDeHoje().ano] = 1;
+  var lista = Object.keys(anos).map(Number).sort(function (a, b) { return a - b; });
+  var sel = S.radarAno === undefined || S.radarAno === 'todos' ? 'todos' : S.radarAno, tot = radarContar(R.itens);
+  var pts = function (c) { return (c.grave ? '<i class="rd-p g">' + c.grave + '</i>' : '') + (c.estat ? '<i class="rd-p e">' + c.estat + '</i>' : '') || '<i class="rd-ok">✓</i>'; };
+  h += '<div class="chips rolar rd-anos"><button class="chip ' + (sel === 'todos' ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="todos">Todos ' + pts(tot) + '</button>' + lista.map(function (a) {
+    return '<button class="chip ' + (sel === a ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="' + a + '">' + a + ' ' + pts(radarContar(R.itens, function (i) { return i.ano === a; })) + '</button>';
+  }).join('') + '</div>' + caixaErro();
+  var itens = R.itens.filter(function (i) { return sel === 'todos' || i.ano === sel; });
+  if (!itens.length) return h + '<div class="card rd-vazio"><b>✓ Tudo categorizado</b><span class="suave">' + (sel === 'todos' ? 'Nenhuma compra sem categoria em nenhum ano.' : 'Nenhuma compra sem categoria em ' + sel + '.') + '</span></div>';
+  var gr = itens.filter(function (i) { return i.gravidade === 'grave'; }), es = itens.filter(function (i) { return i.gravidade !== 'grave'; });
+  if (gr.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras da família sem categoria (ou fora da lista) e linhas sem “de quem é”: o rateio e o total do painel ficam errados enquanto não forem corrigidas.</div>' + radarSecao(R, gr, true);
+  if (es.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras pessoais sem categoria: não mudam o repasse, mas entram nas estatísticas como “sem categoria”.</div>' + radarSecao(R, es, false);
+  return h;
+}
+function radarSalvar(id) {
+  var R = radarAtual(), cat = (S.radarSel || {})[id]; if (!R || !cat) { toast('Escolha a categoria.'); return; }
+  var itens = R.itens.filter(function (i) { return i.grupo === id; }); if (!itens.length) return;
+  var y = window.scrollY;
+  comCarga('Salvando a categoria em ' + plural(itens.length, 'compra', 'compras') + '…', api('categorizarRadar', { categoria: cat, itens: itens.map(function (i) { return { destino: i.destino, ano: i.anoAba, linha: i.linha, original: i.original, lista: i.lista }; }) })).then(function (r) {
+    S.lanc = null; S.anual = null; if (S.radarSel) delete S.radarSel[id];
+    render(); window.scrollTo(0, y);
+    toast('Categoria “' + (rotuloCat(cat) || cat) + '” salva em ' + plural(r.feitos, 'compra', 'compras') + '.' + (r.pulados ? ' ' + plural(r.pulados, 'não confere', 'não conferem') + ' com a planilha e ficaram de fora.' : ''));
+  }, function () { render(); });
+}
 /** O mês do calendário (o mês em aberto também aparece na lista do painel). */
 function mesDeHoje() { var d = new Date(); return { ano: d.getFullYear(), mes: d.getMonth() + 1 }; }
 /** Esqueleto enquanto carrega: o formato da tela aparece na hora, com o aviso do que está sendo feito. */
@@ -797,7 +897,7 @@ function pessoalTrindade(p) {
         '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
       if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + corpoCatPessoal(c, 'tri|' + c.nome, p.ref, function (i) {
         return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + (i.item ? ' · ' + esc(i.item) : '') + '</b><small>' + (i.data ? esc(String(i.data).slice(0, 5)) : '') +
-          (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino && !i.legado ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
+          (parcelaReal(i.parcela) ? ' · ' + esc(i.parcela) : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
       }) + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
@@ -859,7 +959,7 @@ function pessoalThuany(p) {
         '<span class="med">' + (c.media ? num(c.media, 0) : '—') + '</span><span class="dif">' + c.itens.length + '</span></button>';
       if (ab) linha += '<div class="subs">' + graficoSerie(c.serie, c.prox, c.media, p.ref) + corpoCatPessoal(c, id, p.ref, function (i) {
         return '<div class="item">' + seloItem(i) + '<div class="meio"><b>' + esc(semParcelaUnica(i.nome)) + (i.item ? ' · ' + esc(i.item) : '') + '</b><small>' + (parcelaReal(i.parcela) ? esc(i.parcela) : '') +
-          (i.sugerida ? (parcelaReal(i.parcela) ? ' · ' : '') + 'categoria sugerida' : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino && !i.legado ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
+          (i.sugerida ? (parcelaReal(i.parcela) ? ' · ' : '') + 'categoria sugerida' : '') + (i.evento ? ' · <span class="tag-evento">' + esc(i.evento) + '</span>' : '') + '</small></div><span class="valor">' + brl(i.valor) + '</span>' + (i.destino ? (pendenteDe(i) ? '<span class="tag-pend">alterado</span>' : '') + '<button class="lapis ed-lanc" data-a="editarDe" data-v="' + esc(refEd(i)) + '" aria-label="Editar este lançamento">✎</button>' : '') + '</div>';
       }) + '</div>';
       return linha + '</div>';
     }).join('') : '<span class="suave" style="font-size:13px">Nenhum gasto pessoal neste mês.</span>') + '</div>';
@@ -1010,16 +1110,12 @@ function telaLancamentos() {
   if (S.ocupado) return h + caixaCarga();
   var f = S.lancFiltro;
   h += caixaErro();
-  if (!f.radar) h += '<div class="chips peq rolar">' + ['Todos', 'XP', 'Santander', 'Débito', 'Nubank', 'Manual'].map(function (o) {
+  h += '<div class="chips peq rolar">' + ['Todos', 'XP', 'Santander', 'Débito', 'Nubank', 'Manual'].map(function (o) {
     return '<button class="chip ' + (f.origem === o ? 'ativo' : '') + '" data-a="filtroOrigem" data-v="' + o + '">' + o + '</button>'; }).join('') + '</div>';
-  if (!f.radar) h += '<div class="chips peq rolar">' + ['Todas', 'Família', 'Trindade', 'Thuany', 'Mãe Thuany'].map(function (o) {
+  h += '<div class="chips peq rolar">' + ['Todas', 'Família', 'Trindade', 'Thuany', 'Mãe Thuany'].map(function (o) {
     return '<button class="chip ' + (f.pessoa === o ? 'ativo' : '') + '" data-a="filtroPessoa" data-v="' + o + '">' + (o === 'Todas' ? 'Todas as pessoas' : o) + '</button>'; }).join('') + '</div>';
-  // busca + "Fora do radar" (lançamentos de todos os meses que o app não consegue contar direito)
-  if (!S.radar && !S.radarCarregando && !MOCK_SEM_RADAR()) { S.radarCarregando = true; api('foraDoRadar', {}).then(function (r) { S.radar = r; S.radarCarregando = false; if (S.aba === 'lancamentos') render(); }, function () { S.radarCarregando = false; }); }
-  var nRadarTodos = S.radar ? S.radar.itens.length : 0, nRadar = S.radar ? radarDoMes(S.radar.itens, S.ref).length : 0;
-  h += '<div class="busca-linha"><input id="lanc-busca" type="search" data-d="lancBusca" placeholder="Buscar loja, categoria ou valor" value="' + esc(f.busca || '') + '" aria-label="Buscar">' +
-    (nRadarTodos ? '<button class="chip radar ' + (f.radar ? 'ativo' : '') + '" data-a="filtroRadar">⚠ Fora do radar' + (nRadar ? ' · ' + nRadar : ' · outros meses') + '</button>' : '') + '</div>';
-  if (f.radar && S.radar) return h + telaRadar(S.radar.itens, f.busca);
+  // busca + faixa do Radar (sempre visível: mostra se o mês está certo)
+  h += '<div class="busca-linha"><input id="lanc-busca" type="search" data-d="lancBusca" placeholder="Buscar loja, categoria ou valor" value="' + esc(f.busca || '') + '" aria-label="Buscar"></div>' + faixaRadarLanc();
   if (f.grupo) h += '<div class="aviso">Mostrando só <b>' + esc(f.grupo) + '</b>. <a href="#" data-a="limparGrupo">Mostrar tudo</a></div>';
   var qb = norm(f.busca || '');
   var itens = S.lanc.itens.filter(function (i) {
@@ -1098,7 +1194,7 @@ function itemLanc(i, noGrupo) {
       (i.original && i.original !== i.descricao ? '<div class="l"><span class="suave">Na fatura</span><span style="text-align:right;overflow-wrap:anywhere">' + esc(i.original) + '</span></div>' : '') +
       (i.subitens || []).map(function (s) { return '<div class="l"><span>' + esc(s.data ? String(s.data).slice(0, 5) + ' · ' : '') + esc(s.descricao) + '</span><span class="v">' + brl(s.valor) + '</span></div>'; }).join('') +
       (i.item ? '<div class="l"><span class="suave">Item</span><span>' + esc(i.item) + '</span></div>' : '') +
-      (i.legado ? '<div class="l"><span class="suave">Aba no formato antigo: só leitura</span></div>' : '<button class="botao sec peq" style="margin-top:6px" data-a="editarTudo">✎ Editar lançamento</button>') + '</div>';
+      '<button class="botao sec peq" style="margin-top:6px" data-a="editarTudo">✎ Editar lançamento</button>' + '</div>';
   }
   return h + '</div>';
 }
@@ -1134,6 +1230,7 @@ function catDoEditar(e) {
   if (i.destino === 'THUANY') return e.pessoa;                       // Família, Thuany ou Trindade (pago pela Thuany)
   if (e.pessoa === 'Família') return 'Família';
   if (e.pessoa === 'Trindade' && (i.destino === 'PESSOAL' || ORIGEM_MOVEIS(origem))) return 'Trindade';
+  if (e.pessoa === 'Trindade' && i.destino === 'XP') return 'Trindade';   // XP pessoal do Trindade: coluna PESSOAL; a categoria fica guardada à parte
   if (e.pessoa === 'Thuany' && i.destino === 'XP') return 'Thuany';   // a coluna fica PESSOAL THUANY; a categoria pessoal é guardada à parte
   return null;                                                        // XP pessoal: vai como PESSOAL / PESSOAL THUANY, sem categoria
 }
@@ -1170,7 +1267,6 @@ function editarLancamentoEm(destino, ano, linha, ref) {
   comCarga('Abrindo o lançamento…', api('lancamentos', { ano: ref.ano, mes: ref.mes })).then(function (L) {
     var i = L.itens.filter(function (x) { return x.destino === destino && Number(x.linha) === Number(linha); })[0];
     render(); if (!i) { toast('Este lançamento não está mais em ' + nomeMes(ref) + ' (a planilha mudou). Atualize a tela.'); return; }
-    if (i.legado) { toast('Este lançamento está numa aba no formato antigo: só leitura.'); return; }
     if (!i.ano) i.ano = ref.ano;
     i.refMes = ref.mes;
     iniciarEditar(i, ref);
@@ -1236,7 +1332,7 @@ function pendenteDe(i) { var k = chaveEd(i); return (S.pendentes || []).filter(f
 function aplicarPendentesNaLista() {
   if (!S.lanc) return;
   (S.pendentes || []).forEach(function (p) {
-    var e = p.e, xpThu = p.i.destino === 'XP' && e.pessoa === 'Thuany';
+    var e = p.e, xpThu = p.i.destino === 'XP' && (e.pessoa === 'Thuany' || (e.pessoa === 'Trindade' && !ORIGEM_MOVEIS(p.i.origem)));
     function poeCat(i) { if (!e.cat) return; if (xpThu) i.catPessoal = e.cat; else i.categoria = e.cat; }
     S.lanc.itens.forEach(function (i) {
       if (chaveEd(i) === p.k) {
@@ -1269,12 +1365,13 @@ var API = function (a, d) { return api(a, d); };
 function passosDe(p) {
   var e = Object.assign({}, p.e, { i: p.i }), i = p.i, ano = (p.ref || S.ref).ano, mes = (p.ref || S.ref).mes, m = mudancasEd(e), qc = m.qc, passos = [], chave = i.chave;
   // o servidor confere se a linha ainda é a mesma compra antes de gravar (outro aparelho, Desfazer ou linha movida mudam a numeração)
+  var xpPess = i.destino === 'XP' && (qc === 'Thuany' || (qc === 'Trindade' && !ORIGEM_MOVEIS(i.origem || 'XP')));
   var esp = { desc: i.destino === 'PESSOAL' ? i.descricao : (i.original || i.descricao), valor: i.destino === 'THUANY' ? null : i.valor };
   function api(acao, d) { if (d && d.linha) d.esperado = Object.assign({}, esp); return API(acao, d); }
   // valor e item primeiro (a linha ainda está no lugar); "só esta compra" separa a chave; depois nome; por fim quem/categoria/evento, que podem mover a linha
   if (m.valor) passos.push(function () { return api('mudarValor', { destino: i.destino, ano: ano, mes: mes, linha: i.linha, valor: numBR(e.valor) }).then(function () { if (esp.valor != null) esp.valor = numBR(e.valor); }); });
   if (m.item) passos.push(function () { return api('salvarItem', { chaveDet: i.chaveDet, item: e.item.trim() }); });
-  if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || (m.cat && qc !== 'Thuany')))
+  if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || (m.cat && !xpPess)))
     passos.push(function () { return api('separarCompraXP', { ano: ano, linha: i.linha }).then(function (r) { chave = r.chave; if (r.estab) esp.desc = r.estab; }); });
   var loja = e.alcance === 'todas' && i.destino !== 'XP';
   if (loja) {   // Nubank e planilha da Thuany: a loja inteira de uma vez
@@ -1287,8 +1384,8 @@ function passosDe(p) {
     m = Object.assign({}, m, { nome: false, cat: m.pes && m.cat });   // Nubank: de quem é muda só nesta compra (abaixo)
   }
   if (m.nome) passos.push(function () { var d = { destino: i.destino, ano: ano, linha: i.linha, chave: chave }; if (i.destino === 'XP') d.nome = e.nome.trim(); else d.descricao = e.nome.trim(); return api('editarLancamento', d).then(function (r) { if (i.destino !== 'XP') esp.desc = (r && r.descricao) || e.nome.trim(); return r; }); });
-  if (i.destino === 'XP' && qc === 'Thuany') {   // gasto da Thuany na XP: PESSOAL THUANY na planilha + categoria pessoal guardada à parte
-    if (m.pes) passos.push(function () { return api('redefinir', { destino: 'XP', ano: ano, linha: i.linha, pessoa: 'Thuany', categoria: '', evento: temEventos() ? e.ev : null, macro: temEventos() ? (e.ev ? e.ma : '') : null, origem: i.origem || '' }); });
+  if (xpPess) {   // gasto pessoal na XP: PESSOAL THUANY na planilha + categoria pessoal guardada à parte
+    if (m.pes) passos.push(function () { return api('redefinir', { destino: 'XP', ano: ano, linha: i.linha, pessoa: e.pessoa, categoria: '', evento: temEventos() ? e.ev : null, macro: temEventos() ? (e.ev ? e.ma : '') : null, origem: i.origem || '' }); });
     else if (m.ev) passos.push(function () { return api('definirEvento', { destino: 'XP', ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); });
     if (m.cat || (m.pes && e.cat)) passos.push(function () { return e.alcance === 'todas' ? api('editarLoja', { destino: 'XP', ano: ano, linha: i.linha, catPessoal: e.cat })
       : api('editarLancamento', { destino: 'XP', ano: ano, linha: i.linha, catPessoal: e.cat }); });
@@ -2910,8 +3007,11 @@ var ACOES = {
       S.lojaOk = g.id; S.lanc = null; render(); window.scrollTo(0, y);
     });
   },
-  radarTodos: function (el) { S.radarTodos = el.getAttribute('data-v') === '1'; render(); },
-  filtroRadar: function () { S.lancFiltro.radar = !S.lancFiltro.radar; render(); window.scrollTo(0, 0); },
+  radarAbrir: function (el) { var v = el.getAttribute('data-v'); S.radarDe = S.aba === 'radar' ? S.radarDe : S.aba; S.radarAno = v === 'todos' ? 'todos' : +v; S.aba = 'radar'; render(); window.scrollTo(0, 0); },
+  radarVoltar: function () { S.aba = S.radarDe || 'lancamentos'; render(); window.scrollTo(0, 0); },
+  radarAnoSel: function (el) { var v = el.getAttribute('data-v'); S.radarAno = v === 'todos' ? 'todos' : +v; render(); },
+  radarAbrirGrupo: function (el) { var id = el.getAttribute('data-v'); S.radarAbertos = S.radarAbertos || {}; S.radarAbertos[id] = !S.radarAbertos[id]; var y = window.scrollY; render(); window.scrollTo(0, y); },
+  radarSalvar: function (el) { radarSalvar(el.getAttribute('data-v')); },
   abrirRadar: function (el) {
     var p = el.getAttribute('data-v').split('|'), ref = { ano: +p[0], mes: +p[1] };
     editarLancamentoEm(p[2], +p[3], +p[4], ref);
@@ -3285,6 +3385,10 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
   ids.forEach(function (i) { var e = document.getElementById(i); if (e && vals[i] != null) e.value = vals[i]; });
 }
 var MUDANCAS = {
+  radarCat: function (el) {
+    S.radarSel = S.radarSel || {}; S.radarSel[el.getAttribute('data-v')] = el.value;
+    var b = el.parentNode.querySelector('[data-a="radarSalvar"]'); if (b) b.disabled = !el.value;
+  },
   evMacroEd: function (el) { S.evEd.macro[el.getAttribute('data-v')] = el.value; },
   evMarca: function (el) { var r = el.getAttribute('data-v'); if (el.checked) S.evEd.marc[r] = 1; else delete S.evEd.marc[r]; desenharEvento(true); },
 
@@ -3388,7 +3492,7 @@ function render() {
     if (S.ocupado || S.erro) { app.className = ''; app.innerHTML = '<div class="tela">' + (S.ocupado ? caixaCarga() : '') + caixaErro() + (S.erro ? '<button class="botao" onclick="location.reload()">Tentar de novo</button>' : '') + '</div>'; }
     return;
   }
-  var telas = { painel: telaPainel, lancamentos: telaLancamentos, enviar: telaEnviar, revisao: telaRevisao, manual: telaManual, ajustes: telaAjustes };
+  var telas = { painel: telaPainel, lancamentos: telaLancamentos, radar: telaRadar, enviar: telaEnviar, revisao: telaRevisao, manual: telaManual, ajustes: telaAjustes };
   var estreita = S.aba !== 'painel', duas = S.aba === 'ajustes' || S.aba === 'manual';   // no computador, Ajustes e Manual em duas colunas
   app.className = 'com-nav';
   app.innerHTML = nav() + '<main class="tela' + (estreita ? ' estreita' : '') + (duas ? ' duas' : '') + ((S.pendentes || []).length ? ' com-pend' : '') + '">' + (telas[S.aba] || telaPainel)() + '</main>' + barraPendentes();
@@ -3396,6 +3500,7 @@ function render() {
   if (S.aba === 'ajustes') marcarListasRemoviveis(app);
   equilibrarGrade(app);
   rolarBarras(app);
+  buscarRadar();
 }
 /** Painel da família no computador: os quadros seguem a ordem do celular e cada um vai para a coluna mais baixa no momento. */
 function equilibrarGrade(raiz) {
@@ -3516,7 +3621,7 @@ function telaAnual(h) {
     return h + '<div class="carregando"><div class="roda"></div>Juntando o ano de ' + Y + '…</div>';
   }
   var A = S.anual, fam = anQuem() === 'Família'; A._fat = null;
-  return h + caixaErro() + '<div class="grade"><div>' + anComparar(A) + anResumo(A) + anLinhas(A) + anSubiuCaiu(A) + anCategorias(A) + anDentro(A) + anCalor(A) + (fam ? anLojas(A) + anNovas(A) : '') + '</div><div>' +
+  return h + caixaErro() + (fam ? faixaRadarPainelAno(Y) : '') + '<div class="grade"><div>' + anComparar(A) + anResumo(A) + anLinhas(A) + anSubiuCaiu(A) + anCategorias(A) + anDentro(A) + anCalor(A) + (fam ? anLojas(A) + anNovas(A) : '') + '</div><div>' +
     (fam ? anPessoas(A) : '') + anLadoALado(A) + anEventos(A) + (fam ? anParcelas(A) + anFixos(A) + anInflacao(A) + anGuardado(A) : '') + '</div></div>';
 }
 function anComparar(A) {

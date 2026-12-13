@@ -906,7 +906,8 @@ function calcularPessoalTrindade_(reg, cfg, K, mesesAnt) {
       macro: r.macro || '', origem: r.origem || 'MAN', parcela: r.parcela, data: r.data, linha: r.linha, destino: 'PESSOAL', ano: deChave_(k).ano,
       item: DET[chaveDetPessoal_(r.data, r.original || r.desc, r.valor, r.parcela)] || '' }); });
     reg.xp.forEach(function (x) { if (x.k === k && norm_(x.categoria) === 'PESSOAL') { var e = EV['XP|' + deChave_(x.k).ano + '|' + x.linha] || {};
-      out.push({ nome: x.nome || x.estab, valor: x.valor, categoria: ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP', evento: e.evento || '', macro: e.macro || '',
+      var gX = CT[nomesDoAno_(deChave_(x.k).ano).abaANO + '|' + x.linha], catX = gX && gX.categoria && norm_(gX.desc) === norm_(x.nome || x.estab) ? gX.categoria : '';   // categoria pessoal escolhida no app
+      out.push({ nome: x.nome || x.estab, valor: x.valor, categoria: catX || (ENC.test(x.estab || x.nome) ? 'Taxas' : 'Cartão XP'), evento: e.evento || '', macro: e.macro || '',
         origem: origemXP_(x), parcela: x.parcela, data: x.data, destino: 'XP', ano: deChave_(x.k).ano, linha: x.linha }); } });
     reg.thuany.forEach(function (t) { if (t.pessoa === 'Só Trindade' && t.valores[k] != null) { var e = EV['THUANY|' + t.ano + '|' + t.linha] || {}, ct = CT[nomesDoAno_(t.ano).abaThuany + '|' + t.linha];
       out.push({ nome: t.descricao, valor: t.valores[k], categoria: ct && ct.categoria ? ct.categoria : 'Pago pela Thuany', evento: e.evento || '', macro: e.macro || '', origem: 'SAN', parcela: '-', data: '', destino: 'THUANY', ano: t.ano, linha: t.linha }); } });
@@ -1006,6 +1007,7 @@ function obterRegistros_(anos) {
   reg.eventos = lerEventosDaTrilha_();
   tempos.lerPessoal = Date.now() - t; t = Date.now();
   var familia = lerCategoriasFamilia_();
+  categoriasDeAbaAntiga_(reg);
   gravarCacheGrande_(chave, { reg: reg, familia: familia });
   tempos.guardarMemoria = Date.now() - t;
   return { reg: reg, familia: familia, tempos: tempos };
@@ -1132,6 +1134,20 @@ function lerRegistrosXP_(anos) {
     });
   });
   return out;
+}
+
+/**
+ * Aba da Thuany no formato antigo (Lançamentos24: sem coluna Categoria): a categoria da família escolhida no app fica guardada
+ * à parte (App_CatThuany) e é posta aqui, depois da leitura das planilhas (a memória dos anos fechados não guarda isto).
+ */
+function categoriasDeAbaAntiga_(reg) {
+  var ct = null;
+  (reg.thuany || []).forEach(function (t) {
+    if (!t.legado || t.pessoa !== 'Trindade') return;
+    if (!ct) { try { ct = lerCatThuany_() || {}; } catch (e) { ct = {}; } }
+    var s = ct[nomesDoAno_(t.ano).abaThuany + '|' + t.linha];
+    if (s && s.categoria && norm_(s.desc) === norm_(t.descricao)) t.categoria = catCanonica_(s.categoria);
+  });
 }
 
 function lerRegistrosThuany_(anos) {
@@ -2182,10 +2198,13 @@ function calcularAnual_(dados) {
   // ANO (XP, manuais, fixos)
   var fixos = (cfg.fixosCasa || []).map(function (f) { return f.nome; }).concat(['Luz']);
   var nFix = {}; fixos.forEach(function (n) { nFix[norm_(n)] = n; });
+  var ctXP = {}; try { ctXP = lerCatThuany_() || {}; } catch (e) { }
   reg.xp.forEach(function (x) {
     var d = deChave_(x.k), cn = norm_(x.categoria);
-    if (cn === 'PESSOAL') { soma_(mat_(out.trindadeXP, d.ano, d.mes), 'Sem categoria · Cartão XP', x.valor); return; }
-    if (cn === 'PESSOAL THUANY') { soma_(mat_(out.pessoal.Thuany, d.ano, d.mes), 'Sem categoria · Cartão XP', x.valor); return; }
+    if (cn === 'PESSOAL' || cn === 'PESSOAL THUANY') {
+      var gP = ctXP[nomesDoAno_(d.ano).abaANO + '|' + x.linha], catP = gP && gP.categoria && norm_(gP.desc) === norm_(x.nome || x.estab) ? gP.categoria : 'Sem categoria · Cartão XP';   // categoria pessoal escolhida no app
+      soma_(mat_(cn === 'PESSOAL' ? out.trindadeXP : out.pessoal.Thuany, d.ano, d.mes), catP, x.valor); return;
+    }
     var cat = catAtualFamilia_(x.categoria, fam); if (!cat || !x.valor) return;   // estorno (negativo) abate, como no painel do mês
     var nome = x.nome || x.estab, e = EV['XP|' + d.ano + '|' + x.linha];
     addFam(x.k, cat, x.valor, lojaDe_(nome), 'XP');
@@ -2471,30 +2490,74 @@ function selosPessoal_(categoria, pes, pessoais) {
 }
 function mapaCats_(lista) { var m = {}; (lista || []).forEach(function (c) { m[norm_(c)] = 1; }); return m; }
 
-function radarDe_(reg, familia, pessoais) {
+/** Nome da loja sem o sufixo de parcela ("Via Mia 3x(set-nov)", "Loja (2 de 5)"), para juntar no radar as compras da mesma loja. */
+function lojaDoRadar_(desc) {
+  var t = String(desc || '').replace(/\s*\(\s*\d+\s*de\s*\d+\s*\)\s*$/i, '').replace(/\s*\d+\s*x\s*\([^)]*\)\s*$/i, '').replace(/\s+\d+\s*x\s*$/i, '');
+  return norm_(t);
+}
+/** A categoria pessoal guardada (App_CatThuany) vale quando a linha ainda é a mesma compra (mesmo nome). */
+function catPessoalGuardada_(ct, aba, linha, nome) {
+  var s = ct && ct[aba + '|' + linha];
+  return !!(s && s.categoria && norm_(s.desc) === norm_(nome));
+}
+
+/**
+ * Fora do radar: toda compra precisa de categoria. Volta [{ ano, mes, id, destino, linha, anoAba, descricao, original, valor, categoria, pessoa,
+ *   selos, gravidade, lista, grupo, parcela }] do mais novo para o mais antigo (mês da compra).
+ *  - gravidade 'grave': deixa o repasse ou o total da família errado (família sem categoria / fora da lista, sem "de quem é").
+ *  - gravidade 'estat': só a estatística fica furada (compra pessoal sem categoria).
+ *  - lista: qual lista de categorias serve para escolher ('familia' | 'trindade' | 'thuany').
+ * reg = obterRegistros_().reg; familia = categorias da família; pessoais = categorias pessoais do Trindade; ct = lerCatThuany_().
+ */
+function radarDe_(reg, familia, pessoais, ct) {
+  ct = ct || {};
   var fam = mapaCats_(familia), pes = mapaCats_(pessoais);
   var out = [], de = function (k) { return { ano: Math.floor(k / 100), mes: k % 100 }; };
-  (reg.xp || []).forEach(function (x) {
-    var selos = selosXP_(x.categoria, x.estab, fam);
-    if (!selos || !selos.length) return;
-    var d = de(x.k);
-    out.push({ ano: d.ano, mes: d.mes, id: 'X' + x.linha, destino: 'XP', linha: x.linha, anoAba: x.anoAba || d.ano, descricao: x.nome || x.estab, original: x.estab, valor: x.valor, categoria: x.categoria, selos: selos });
+  var vistos = {};   // compra parcelada na XP: a categoria vale para todas as parcelas (mesma chave); aparece uma vez, no mês da compra
+  var xps = (reg.xp || []).slice().sort(function (a, b) { return a.k - b.k; });
+  xps.forEach(function (x) {
+    var c = norm_(x.categoria), d = de(x.k), selos, grav = 'grave', lista = 'familia', pessoa = 'Família';
+    var aba = nomesDoAno_(d.ano).abaANO;
+    if (c === 'PESSOAL' || c === 'PESSOAL THUANY') {
+      pessoa = c === 'PESSOAL' ? 'Trindade' : 'Thuany'; lista = pessoa === 'Trindade' ? 'trindade' : 'thuany'; grav = 'estat';
+      if (catPessoalGuardada_(ct, aba, x.linha, x.nome || x.estab)) return;
+      selos = ['sem categoria pessoal'];
+    } else {
+      selos = selosXP_(x.categoria, x.estab, fam); if (!selos || !selos.length) return;
+    }
+    var tot = (String(x.parcela || '').match(/(\d+)\s*de\s*(\d+)/) || [])[2];
+    if (tot && +tot > 1) { var kk = norm_(x.estab) + '|' + Number(x.valor).toFixed(2) + '|' + tot + '|' + lista; if (vistos[kk]) return; vistos[kk] = 1; }
+    out.push({ ano: d.ano, mes: d.mes, id: 'X' + x.linha, destino: 'XP', linha: x.linha, anoAba: d.ano, descricao: x.nome || x.estab, original: x.estab, valor: x.valor,
+      categoria: pessoa === 'Família' ? x.categoria : '', pessoa: pessoa, selos: selos, gravidade: grav, lista: lista, parcela: x.parcela && x.parcela !== '-' ? x.parcela : '' });
   });
   (reg.thuany || []).forEach(function (t) {
-    if (t.legado) return;   // aba no formato antigo (ex.: Lançamentos24, sem Categoria): não dá para abrir no editor
     // só os meses do ano da própria aba: JAN/FEV do ano seguinte abrem na aba nova; antes dela existir, não há onde abrir
     var ks = Object.keys(t.valores || {}).map(Number).filter(function (k) { return Math.floor(k / 100) === t.ano; }).sort(function (a, b) { return a - b; }); if (!ks.length) return;
-    var selos = selosThuany_(t.pessoa, t.categoria, fam); if (!selos.length) return;
-    var k = ks[ks.length - 1], d = de(k);
-    out.push({ ano: d.ano, mes: d.mes, id: 'T' + t.linha, destino: 'THUANY', linha: t.linha, anoAba: t.ano, descricao: t.descricao, original: t.descricao, valor: t.valores[k], categoria: t.categoria, pessoa: String(t.pessoa || '').trim(), selos: selos });
+    var aba = nomesDoAno_(t.ano).abaThuany, selos = selosThuany_(t.pessoa, t.categoria, fam), grav = 'grave', lista = 'familia';
+    if (!selos.length && ['Meu', 'Mãe', SO_TRINDADE].indexOf(String(t.pessoa)) >= 0) {
+      lista = t.pessoa === SO_TRINDADE ? 'trindade' : 'thuany'; grav = 'estat';
+      if (catPessoalGuardada_(ct, aba, t.linha, t.descricao)) return;
+      selos = ['sem categoria pessoal'];
+    }
+    if (!selos.length) return;
+    var k = ks[0], d = de(k);   // o mês da compra: o primeiro mês da linha (parcelada continua nos seguintes)
+    out.push({ ano: d.ano, mes: d.mes, id: 'T' + t.linha, destino: 'THUANY', linha: t.linha, anoAba: t.ano, descricao: t.descricao, original: t.descricao, valor: t.valores[k],
+      categoria: t.categoria, pessoa: String(t.pessoa || '').trim(), selos: selos, gravidade: grav, lista: lista, parcela: totalDoRotulo_(t.descricao) ? totalDoRotulo_(t.descricao) + 'x' : '' });
   });
   (reg.pessoal || []).forEach(function (r) {
     if (!r.k) return;
     var selos = selosPessoal_(r.categoria, pes, pessoais); if (!selos.length) return;
     var d = de(r.k);
-    out.push({ ano: d.ano, mes: d.mes, id: 'P' + r.linha, destino: 'PESSOAL', linha: r.linha, anoAba: d.ano, descricao: r.desc, original: r.original || r.desc, valor: r.valor, categoria: r.categoria, selos: selos });
+    out.push({ ano: d.ano, mes: d.mes, id: 'P' + r.linha, destino: 'PESSOAL', linha: r.linha, anoAba: d.ano, descricao: r.desc, original: r.original || r.desc, valor: r.valor,
+      categoria: r.categoria, pessoa: 'Trindade', selos: selos.map(function (x) { return x === 'sem categoria' ? 'sem categoria pessoal' : x; }), gravidade: 'estat', lista: 'trindade',
+      parcela: r.parcela && r.parcela !== '-' ? r.parcela : '' });
   });
-  out.sort(function (a, b) { return (b.ano * 100 + b.mes) - (a.ano * 100 + a.mes) || b.valor - a.valor; });
+  out.forEach(function (i) {
+    i.grupo = lojaDoRadar_(i.descricao) + '|' + i.lista + '|' + i.gravidade;
+    // de quem é a compra (para as faixas de cada quadro do Painel): Família | Trindade | Thuany
+    i.quem = i.destino === 'THUANY' ? ({ Meu: 'Thuany', 'Mãe': 'Thuany' }[i.pessoa] || (i.pessoa === SO_TRINDADE ? 'Trindade' : 'Família')) : i.pessoa;
+  });
+  out.sort(function (a, b) { return (b.ano * 100 + b.mes) - (a.ano * 100 + a.mes) || (a.gravidade === b.gravidade ? 0 : a.gravidade === 'grave' ? -1 : 1) || b.valor - a.valor; });
   return out;
 }
 
