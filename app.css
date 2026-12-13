@@ -986,25 +986,25 @@ body.rolou .tela > .topo .titulo b { font-size: 17px; }
 .rd-bloq { pointer-events: none; opacity: .55; transition: opacity .15s; }
 .rd-salvo { background: var(--rd-ok-bg); color: var(--rd-ok); border-radius: 12px; padding: 10px 12px; font-size: 13px; font-weight: 600; margin: 2px 0 8px; }
 
-/* radar: modo de seleção em lote */
-.rd-modo { margin: 2px 0 6px; display: flex; flex-direction: column; gap: 8px; }
-.rd-modo-t { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--suave); }
-.rd-modo-t span { flex: 1 1 220px; line-height: 1.4; }
-.rd-cx { flex: none; width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--suave); display: inline-flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; color: #fff; box-sizing: border-box; }
-.rd-cx.on { background: var(--marca); border-color: var(--marca); }
-button.rd-sel { width: 100%; background: none; border: 0; border-top: 1px solid var(--linha); text-align: left; font: inherit; color: inherit; padding: 10px 0; display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
-button.rd-sel .meio { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-button.rd-sel .meio small { color: var(--suave); font-size: 12px; }
-button.rd-sel .valor { font-weight: 700; white-space: nowrap; }
-button.rd-sel.on { background: color-mix(in srgb, var(--marca) 8%, transparent); }
-.rd-sel.off, .rd-grupo.off { opacity: .4; }
-.rd-grupo.on { outline: 2px solid var(--marca); }
-.rd-gsel { flex: 1; min-width: 0; display: flex; gap: 10px; align-items: flex-start; text-align: left; background: none; border: 0; padding: 0; font: inherit; color: inherit; cursor: pointer; }
-.rd-gsel .meio { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.rd-gsel small { color: var(--suave); font-size: 12px; }
-.rd-espaco { height: 150px; }
+/* radar: escolhas por loja/compra, barra "Salvar tudo" e progresso */
+.rd-espaco { height: 130px; }
 .rd-barra { position: fixed; left: 0; right: 0; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 30; background: var(--card); border-top: 1px solid var(--linha); box-shadow: 0 -6px 18px rgba(0,0,0,.12); padding: 10px 12px; }
 .rd-bin { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
 .rd-bsup { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .rd-bsup span { color: var(--suave); flex: 1; }
 @media (min-width: 960px) { .rd-barra { left: 228px; bottom: 0; padding: 12px 32px; } }
+.rd-grupo.escolhida, .item.radar-it.escolhida { box-shadow: inset 4px 0 0 var(--marca); }
+.item.radar-it { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.rd-abre { display: flex; justify-content: space-between; gap: 10px; width: 100%; background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.rd-abre .meio { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rd-abre .meio small { color: var(--suave); font-size: 12px; }
+.rd-abre .valor { font-weight: 700; white-space: nowrap; }
+.rd-iacao { display: flex; align-items: center; gap: 8px; }
+.rd-iacao select { flex: 1; min-width: 0; }
+.rd-ok-esc { color: var(--rd-ok); font-weight: 700; font-size: 12.5px; white-space: nowrap; }
+.rd-salvo.erro { background: var(--rd-g-bg); color: var(--rd-g); }
+.rd-ocupado.prog { flex-direction: column; align-items: stretch; gap: 6px; border-radius: 16px; min-width: min(360px, calc(100vw - 24px)); }
+.rd-pt { display: flex; justify-content: space-between; gap: 12px; }
+.rd-trilha { height: 10px; border-radius: 6px; background: var(--linha); overflow: hidden; }
+.rd-trilha i { display: block; height: 100%; background: var(--marca); border-radius: 6px; transition: width .3s ease; }
+.rd-ocupado.prog small { color: var(--suave); font-weight: 500; font-size: 11.5px; }

@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.6';
+var VERSAO_SITE = '0.7.8';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -459,36 +459,79 @@ function faixaRadarPainelAno(ano) {
 function radarOrigem(i) { return { XP: 'Fatura XP', THUANY: 'Planilha da Thuany', PESSOAL: 'Pessoal Trindade' }[i.destino] || ''; }
 var RD_LISTAS = { familia: 'Família', trindade: 'Pessoal Trindade', thuany: 'Pessoal Thuany' };
 function radarChave(i) { return i.destino + '|' + i.anoAba + '|' + i.linha; }
-/** O que está na tela: o ano escolhido nos chips. Salvar e marcar valem sempre para o que aparece. */
+/** O que está na tela: o ano escolhido nos chips. */
 function radarVisiveis(R) { var a = S.radarAno; return R.itens.filter(function (i) { return a === undefined || a === 'todos' || i.ano === a; }); }
-function radarMarcados(R) { var m = S.radarMarc || {}; return radarVisiveis(R).filter(function (i) { return m[radarChave(i)]; }); }
-function radarCaixa(on) { return '<span class="rd-cx' + (on ? ' on' : '') + '" aria-hidden="true">' + (on ? '✓' : '') + '</span>'; }
-function radarLinha(i, listaAtiva) {
-  var r = { ano: i.ano, mes: i.mes }, modo = listaAtiva !== undefined, ch = radarChave(i), on = modo && !!(S.radarMarc || {})[ch], off = modo && !!listaAtiva && listaAtiva !== i.lista;
-  return '<button class="item ' + (modo ? 'rd-sel' + (on ? ' on' : '') + (off ? ' off' : '') + '" ' + (off ? 'disabled' : 'data-a="radarMarcar" data-v="' + esc(ch) + '"') : 'clicavel radar-it" data-a="abrirRadar" data-v="' + [r.ano, r.mes, i.destino, i.anoAba || r.ano, i.linha].join('|') + '"') + '>' + (modo ? radarCaixa(on) : '') + '<div class="meio"><b>' + esc(i.descricao) + '</b>' +
-    '<small>' + esc(MESES[r.mes - 1].slice(0, 3)) + '/' + r.ano + ' · ' + radarOrigem(i) + (i.categoria ? ' · ' + esc(i.categoria) : '') + (modo ? ' · ' + RD_LISTAS[i.lista] : '') + '</small>' +
+function radarFiltroAtual() { return S.radarAno === undefined ? 'todos' : S.radarAno; }
+/** Chave da escolha de uma loja: vale para as compras dela no ano que estava na tela quando a categoria foi escolhida. */
+function radarChaveGrupo(id) { return 'g#' + radarFiltroAtual() + '#' + id; }
+function radarChaveItem(i) { return 'i#' + radarChave(i); }
+/**
+ * Escolhas ainda não gravadas, já resolvidas para as compras de cada uma: [{ key, cat, itens }].
+ * Lojas primeiro e compras soltas depois (a escolha da compra solta vale sobre a da loja); escolha de algo que já saiu do radar é ignorada.
+ */
+function radarEscolhas(R) {
+  var esc = S.radarEsc || {}, out = [];
+  if (!R) return out;
+  Object.keys(esc).forEach(function (k) {
+    if (!esc[k] || k.slice(0, 2) !== 'g#') return;
+    var p = k.split('#'), f = p[1] === 'todos' ? 'todos' : Number(p[1]), id = p.slice(2).join('#');
+    var its = R.itens.filter(function (i) { return i.grupo === id && (f === 'todos' || i.ano === f); });
+    if (its.length) out.push({ key: k, cat: esc[k], itens: its });
+  });
+  Object.keys(esc).forEach(function (k) {
+    if (!esc[k] || k.slice(0, 2) !== 'i#') return;
+    var its = R.itens.filter(function (i) { return radarChaveItem(i) === k; });
+    if (its.length) out.push({ key: k, cat: esc[k], itens: its });
+  });
+  return out;
+}
+/** Uma categoria por compra (a última escolha vence): [{ cat, item }] sem repetir compra. */
+function radarPares(escolhas) {
+  var por = {}, ordem = [];
+  escolhas.forEach(function (e) { e.itens.forEach(function (i) { var c = radarChave(i); if (!por[c]) ordem.push(c); por[c] = { cat: e.cat, item: i }; }); });
+  return ordem.map(function (c) { return por[c]; });
+}
+/**
+ * Divide o que vai ser gravado em pacotes de até `max` compras. Cada pacote leva blocos (uma categoria + a lista dela + as compras);
+ * a barra de progresso anda a cada pacote que o servidor termina.
+ */
+function radarEmPacotes(pares, max) {
+  var out = [];
+  for (var i = 0; i < pares.length; i += max) {
+    var fatia = pares.slice(i, i + max), por = {}, blocos = [];
+    fatia.forEach(function (p) {
+      var k = p.cat + '|' + p.item.lista;
+      if (!por[k]) { por[k] = { categoria: p.cat, itens: [] }; blocos.push(por[k]); }
+      por[k].itens.push({ destino: p.item.destino, ano: p.item.anoAba, linha: p.item.linha, original: p.item.original, lista: p.item.lista });
+    });
+    out.push({ n: fatia.length, chaves: fatia.map(function (p) { return radarChave(p.item); }), blocos: blocos });
+  }
+  return out;
+}
+/** Uma compra: o nome abre o editor; a categoria escolhida aqui só vale depois de "Salvar tudo". */
+function radarLinha(R, i, comEscolha) {
+  var r = { ano: i.ano, mes: i.mes }, k = radarChaveItem(i), sel = (S.radarEsc || {})[k] || '';
+  var topo = '<button class="rd-abre" data-a="abrirRadar" data-v="' + [r.ano, r.mes, i.destino, i.anoAba || r.ano, i.linha].join('|') + '"><div class="meio"><b>' + esc(i.descricao) + '</b>' +
+    '<small>' + esc(MESES[r.mes - 1].slice(0, 3)) + '/' + r.ano + ' · ' + radarOrigem(i) + (i.categoria ? ' · ' + esc(i.categoria) : '') + '</small>' +
     '<span class="selos">' + (i.selos || []).map(function (s) { return '<span class="selo-radar' + (i.gravidade === 'grave' ? ' grave' : '') + '">' + esc(s) + '</span>'; }).join('') + '</span>' +
     (pendenteDe({ destino: i.destino, ano: i.anoAba || r.ano, linha: i.linha, refMes: r.mes }) ? '<span class="tag-pend">alterado · falta salvar</span>' : '') + '</div>' +
     '<span class="valor">' + brl(i.valor) + '</span></button>';
+  return '<div class="item radar-it' + (sel ? ' escolhida' : '') + '">' + topo +
+    (comEscolha ? '<div class="rd-iacao"><select data-c="radarCatItem" data-v="' + esc(k) + '" aria-label="Categoria de ' + esc(i.descricao) + '">' + radarOpcoes(R, i.lista, sel) + '</select>' + (sel ? '<span class="rd-ok-esc">✓ escolhida</span>' : '') + '</div>' : '') + '</div>';
 }
 function radarOpcoes(R, lista, sel) {
   var l = (R.listas && R.listas[lista]) || [];
   return '<option value="">Escolha a categoria</option>' + l.map(function (c) { return '<option value="' + esc(c) + '"' + (c === sel ? ' selected' : '') + '>' + esc(rotuloCat(c) || c) + '</option>'; }).join('');
 }
-/** Uma loja que se repete: escolhe a categoria uma vez e salva em todas as compras. */
-function radarGrupo(R, g, listaAtiva) {
-  var aberto = !!(S.radarAbertos || {})[g.id], sel = (S.radarSel || {})[g.id] || '', total = g.itens.reduce(function (s, x) { return s + x.valor; }, 0), dest = RD_LISTAS[g.lista];
-  var modo = listaAtiva !== undefined, m = S.radarMarc || {}, todas = modo && g.itens.every(function (i) { return m[radarChave(i)]; }), off = modo && !!listaAtiva && listaAtiva !== g.lista;
-  var info = '<div class="meio"><b>' + esc(g.nome) + '</b><small>' + plural(g.itens.length, 'compra', 'compras') + ' · ' + brl(total) + ' · ' + esc(dest) + (off ? ' · outra lista de categorias' : '') + '</small></div>';
-  var ver = '<button class="chip peq-chip" data-a="radarAbrirGrupo" data-v="' + esc(g.id) + '">' + (aberto ? 'Esconder' : 'Ver compras') + '</button>';
-  if (modo) return '<div class="card rd-grupo' + (todas ? ' on' : '') + (off ? ' off' : '') + '"><div class="rd-gcab"><button class="rd-gsel" ' + (off ? 'disabled' : 'data-a="radarMarcarGrupo" data-v="' + esc(g.id) + '"') + '>' + radarCaixa(todas) + info + '</button>' + ver + '</div>' +
-    (aberto ? g.itens.map(function (i) { return radarLinha(i); }).join('') : '') + '</div>';
-  return '<div class="card rd-grupo"><div class="rd-gcab">' + info + ver + '</div>' +
-    '<div class="rd-gacao"><select data-c="radarCat" data-v="' + esc(g.id) + '" aria-label="Categoria de ' + esc(g.nome) + '">' + radarOpcoes(R, g.lista, sel) + '</select>' +
-    '<button class="botao peq" data-a="radarSalvar" data-v="' + esc(g.id) + '"' + (sel ? '' : ' disabled') + '>Salvar nas ' + g.itens.length + ' compras</button></div>' +
-    (aberto ? g.itens.map(function (i) { return radarLinha(i); }).join('') : '') + '</div>';
+/** Uma loja que se repete: escolhe a categoria uma vez para todas as compras dela. */
+function radarGrupo(R, g) {
+  var aberto = !!(S.radarAbertos || {})[g.id], k = radarChaveGrupo(g.id), sel = (S.radarEsc || {})[k] || '', total = g.itens.reduce(function (s, x) { return s + x.valor; }, 0);
+  return '<div class="card rd-grupo' + (sel ? ' escolhida' : '') + '"><div class="rd-gcab"><div class="meio"><b>' + esc(g.nome) + '</b><small>' + plural(g.itens.length, 'compra', 'compras') + ' · ' + brl(total) + ' · ' + esc(RD_LISTAS[g.lista]) + '</small></div>' +
+    '<button class="chip peq-chip" data-a="radarAbrirGrupo" data-v="' + esc(g.id) + '">' + (aberto ? 'Esconder' : 'Ver compras') + '</button></div>' +
+    '<div class="rd-gacao"><select data-c="radarCat" data-v="' + esc(k) + '" aria-label="Categoria de ' + esc(g.nome) + '">' + radarOpcoes(R, g.lista, sel) + '</select>' + (sel ? '<span class="rd-ok-esc">✓ escolhida</span>' : '') + '</div>' +
+    (aberto ? g.itens.map(function (i) { return radarLinha(R, i, false); }).join('') : '') + '</div>';
 }
-function radarSecao(R, itens, grave, la) {
+function radarSecao(R, itens, grave) {
   var titulo = grave ? '<span class="rd-bol g">●</span> Graves · repasse incompleto' : '<span class="rd-bol e">●</span> Estatística · sem categoria';
   var h = '<div class="rd-sec ' + (grave ? 'g' : 'e') + '"><b>' + titulo + '</b><span>' + itens.length + '</span></div>';
   var por = {}; itens.forEach(function (i) { (por[i.grupo] = por[i.grupo] || []).push(i); });
@@ -497,22 +540,34 @@ function radarSecao(R, itens, grave, la) {
     var l = por[k]; if (l.length >= 2) grupos.push({ id: k, nome: nomeBonito(String(l[0].descricao || k.split('|')[0]).replace(/\s*\(\s*\d+\s*de\s*\d+\s*\)\s*$/i, '').replace(/\s+\d+\s*x\s*(\([^)]*\))?\s*$/i, '')), lista: l[0].lista, itens: l }); else soltos.push(l[0]);
   });
   grupos.sort(function (a, b) { return b.itens.length - a.itens.length; });
-  h += grupos.map(function (g) { return radarGrupo(R, g, la); }).join('');
+  h += grupos.map(function (g) { return radarGrupo(R, g); }).join('');
   var mes = {}, ordem = [];
   soltos.forEach(function (i) { var k = i.ano * 100 + i.mes; if (!mes[k]) { mes[k] = []; ordem.push(k); } mes[k].push(i); });
   ordem.sort(function (a, b) { return b - a; });
   h += ordem.map(function (k) {
-    return '<div class="card">' + cab(nomeMes({ ano: Math.floor(k / 100), mes: k % 100 }), plural(mes[k].length, 'compra', 'compras'), true) + mes[k].map(function (i) { return radarLinha(i, la); }).join('') + '</div>';
+    return '<div class="card">' + cab(nomeMes({ ano: Math.floor(k / 100), mes: k % 100 }), plural(mes[k].length, 'compra', 'compras'), true) + mes[k].map(function (i) { return radarLinha(R, i, true); }).join('') + '</div>';
   }).join('');
   return h;
+}
+/** Aviso fixo no alto: algo está rodando (com barra de progresso quando é a gravação das escolhas). */
+function radarAvisoOcupado(msg) {
+  var P = S.radarProg;
+  if (P) { var pc = P.total ? Math.round(100 * P.feitas / P.total) : 0;
+    return '<div class="rd-ocupado prog" role="status"><div class="rd-pt"><span id="rd-prog-t">Salvando… ' + P.feitas + ' de ' + plural(P.total, 'compra', 'compras') + '</span><b id="rd-prog-p">' + pc + '%</b></div><div class="rd-trilha"><i id="rd-prog-b" style="width:' + pc + '%"></i></div><small>Não feche a tela até terminar</small></div>'; }
+  return '<div class="rd-ocupado" role="status"><i class="roda mini"></i><span>' + esc(msg) + '</span></div>';
+}
+function radarProgAtualizar() {
+  var P = S.radarProg; if (!P) return;
+  var pc = P.total ? Math.round(100 * P.feitas / P.total) : 0, t = document.getElementById('rd-prog-t'), p = document.getElementById('rd-prog-p'), b = document.getElementById('rd-prog-b');
+  if (t) t.textContent = 'Salvando… ' + P.feitas + ' de ' + plural(P.total, 'compra', 'compras'); if (p) p.textContent = pc + '%'; if (b) b.style.width = pc + '%';
 }
 function telaRadar() {
   var R = radarAtual(), h = topo('Lançamentos', 'Radar', '<button class="chip" data-a="radarVoltar">‹ Voltar</button>');
   if (!R) { buscarRadar(); return h + '<div class="carregando"><div class="roda"></div>Conferindo as categorias…</div>'; }
   // enquanto algo roda (abrir um lançamento, salvar, reler o radar) a lista fica travada e o aviso aparece por cima: nada de clique sem resposta
   var msg = S.ocupado || (!S.radar ? 'Atualizando o radar…' : ''), blq = !!msg;
-  if (blq) h += '<div class="rd-ocupado" role="status"><i class="roda mini"></i><span>' + esc(msg) + '</span></div>';
-  if (S.radarSalvo) h += '<div class="rd-salvo" role="status">✓ ' + esc(S.radarSalvo) + '</div>';
+  if (blq) h += radarAvisoOcupado(msg);
+  if (S.radarSalvo) h += '<div class="rd-salvo' + (S.radarSalvoErro ? ' erro' : '') + '" role="status">' + (S.radarSalvoErro ? '' : '✓ ') + esc(S.radarSalvo) + '</div>';
   var corpo = telaRadarCorpo(R);
   return h + (blq ? '<div class="rd-bloq">' + corpo + '</div>' : corpo);
 }
@@ -525,51 +580,53 @@ function telaRadarCorpo(R) {
   h += '<div class="chips rolar rd-anos"><button class="chip ' + (sel === 'todos' ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="todos">Todos ' + pts(tot) + '</button>' + lista.map(function (a) {
     return '<button class="chip ' + (sel === a ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="' + a + '">' + a + ' ' + pts(radarContar(R.itens, function (i) { return i.ano === a; })) + '</button>';
   }).join('') + '</div>' + caixaErro();
-  var itens = radarVisiveis(R), modo = !!S.radarSelModo, marc = radarMarcados(R), la = modo ? (marc.length ? marc[0].lista : '') : undefined;
-  if (itens.length) h += radarFaixaModo(itens, modo, la);
-  if (!itens.length) return h + '<div class="card rd-vazio"><b>✓ Tudo categorizado</b><span class="suave">' + (sel === 'todos' ? 'Nenhuma compra sem categoria em nenhum ano.' : 'Nenhuma compra sem categoria em ' + sel + '.') + '</span></div>';
+  var itens = radarVisiveis(R), escs = radarEscolhas(R);
+  if (!itens.length && !escs.length) return h + '<div class="card rd-vazio"><b>✓ Tudo categorizado</b><span class="suave">' + (sel === 'todos' ? 'Nenhuma compra sem categoria em nenhum ano.' : 'Nenhuma compra sem categoria em ' + sel + '.') + '</span></div>';
   var gr = itens.filter(function (i) { return i.gravidade === 'grave'; }), es = itens.filter(function (i) { return i.gravidade !== 'grave'; });
-  if (gr.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras da família sem categoria (ou fora da lista) e linhas sem “de quem é”: o rateio e o total do painel ficam errados enquanto não forem corrigidas.</div>' + radarSecao(R, gr, true, la);
-  if (es.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras pessoais sem categoria: não mudam o repasse, mas entram nas estatísticas como “sem categoria”.</div>' + radarSecao(R, es, false, la);
-  if (modo && marc.length) h += radarBarra(R, marc, la);
+  if (itens.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Escolha a categoria de cada loja ou compra. Nada é gravado até tocar em “Salvar tudo”, na barra de baixo.</div>';
+  if (gr.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras da família sem categoria (ou fora da lista) e linhas sem “de quem é”: o rateio e o total do painel ficam errados enquanto não forem corrigidas.</div>' + radarSecao(R, gr, true);
+  if (es.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras pessoais sem categoria: não mudam o repasse, mas entram nas estatísticas como “sem categoria”.</div>' + radarSecao(R, es, false);
+  if (escs.length) h += radarBarra(escs);
   return h;
 }
-/** Linha do modo de seleção: ligar/desligar e atalhos para marcar tudo de uma lista. */
-function radarFaixaModo(itens, modo, la) {
-  if (!modo) return '<div class="rd-modo"><button class="chip" data-a="radarModo">☑ Selecionar várias</button></div>';
-  var n = { familia: 0, trindade: 0, thuany: 0 }; itens.forEach(function (i) { n[i.lista]++; });
-  return '<div class="rd-modo on"><div class="rd-modo-t"><button class="chip ativo" data-a="radarModo">✕ Sair da seleção</button><span>Toque nas lojas ou compras. Só dá para marcar compras da mesma lista de categorias de cada vez.</span></div>' +
-    '<div class="chips rolar"><span class="suave" style="font-size:12px;align-self:center">Marcar todas de:</span>' + Object.keys(RD_LISTAS).filter(function (k) { return n[k]; }).map(function (k) {
-      return '<button class="chip peq-chip' + (la === k ? ' ativo' : '') + '" data-a="radarMarcarLista" data-v="' + k + '">' + RD_LISTAS[k] + ' · ' + n[k] + '</button>'; }).join('') + '</div></div>';
+/** Barra de baixo: aparece quando há categorias escolhidas e ainda não gravadas. */
+function radarBarra(escs) {
+  var n = radarPares(escs).length;
+  return '<div class="rd-espaco"></div><div class="rd-barra"><div class="rd-bin"><div class="rd-bsup"><b>' + plural(escs.length, 'escolha', 'escolhas') + ' · ' + plural(n, 'compra', 'compras') + '</b><span>ainda não gravadas</span>' +
+    '<button class="chip peq-chip" data-a="radarLimpar">Limpar escolhas</button></div>' +
+    '<button class="botao" data-a="radarSalvarTudo">Salvar tudo</button></div></div>';
 }
-/** Barra de baixo: aparece com algo marcado; categorias só da lista das compras marcadas. */
-function radarBarra(R, marc, la) {
-  var tot = marc.reduce(function (s, x) { return s + x.valor; }, 0), cat = S.radarCatLote || '';
-  return '<div class="rd-espaco"></div><div class="rd-barra"><div class="rd-bin"><div class="rd-bsup"><b>' + plural(marc.length, 'compra marcada', 'compras marcadas') + ' · ' + brl(tot) + '</b><span>' + RD_LISTAS[la] + '</span>' +
-    '<button class="chip peq-chip" data-a="radarLimparMarcas">Limpar</button></div>' +
-    '<div class="rd-gacao"><select data-c="radarCatLote" aria-label="Categoria para as compras marcadas">' + radarOpcoes(R, la, cat) + '</select>' +
-    '<button class="botao" data-a="radarAplicar"' + (cat ? '' : ' disabled') + '>Aplicar nas ' + marc.length + (marc.length === 1 ? ' compra' : ' compras') + '</button></div></div></div>';
-}
-/** Grava a mesma categoria em várias compras (uma loja só ou o que foi marcado); um comando por vez. */
-function radarGravar(itens, cat, depois) {
+var RADAR_PACOTE = 25;
+/** Grava todas as escolhas, cada compra na sua planilha/aba/ano, em pacotes seguidos com barra de progresso. */
+function radarSalvarTudo() {
   if (S.ocupado || S.radarSalvando) return;
-  if (!itens.length || !cat) { toast('Escolha a categoria.'); return; }
-  var y = window.scrollY, rot = rotuloCat(cat) || cat, chaves = {}; itens.forEach(function (i) { chaves[radarChave(i)] = 1; });
-  S.radarSalvando = true; S.radarSalvo = null;
-  comCarga('Salvando “' + rot + '” em ' + plural(itens.length, 'compra', 'compras') + '… pode levar alguns segundos', api('categorizarRadar', { categoria: cat, itens: itens.map(function (i) { return { destino: i.destino, ano: i.anoAba, linha: i.linha, original: i.original, lista: i.lista }; }) })).then(function (r) {
-    S.radarSalvando = false; S.lanc = null; S.anual = null; if (depois) depois();
-    if (S.radarVelho) S.radarVelho = { itens: S.radarVelho.itens.filter(function (i) { return !chaves[radarChave(i)]; }), listas: S.radarVelho.listas };   // some da lista na hora; o radar real chega logo em seguida
-    S.radarSalvo = 'Categoria “' + rot + '” salva em ' + plural(r.feitos, 'compra', 'compras') + '.' + (r.pulados ? ' ' + plural(r.pulados, 'não confere', 'não conferem') + ' com a planilha e ficou de fora.' : '');
+  var R = radarAtual(), escs = radarEscolhas(R); if (!R || !escs.length) return;
+  var pares = radarPares(escs), pacotes = radarEmPacotes(pares, RADAR_PACOTE), feitos = 0, pulados = 0, tratadas = {}, y = window.scrollY;
+  S.radarSalvando = true; S.radarSalvo = null; S.radarSalvoErro = false; S.radarProg = { feitas: 0, total: pares.length };
+  var corrente = Promise.resolve();
+  pacotes.forEach(function (pk) {
+    corrente = corrente.then(function () {
+      return api('categorizarRadar', { blocos: pk.blocos }).then(function (r) {
+        feitos += r.feitos; pulados += r.pulados; pk.chaves.forEach(function (c) { tratadas[c] = 1; });
+        S.radarProg.feitas += pk.n; radarProgAtualizar();
+      });
+    });
+  });
+  var fim = function () {
+    S.radarSalvando = false; S.radarProg = null; S.lanc = null; S.anual = null;
+    // tira as escolhas que já foram gravadas; as que não chegaram a rodar continuam
+    escs.forEach(function (e) { if (e.itens.every(function (i) { return tratadas[radarChave(i)]; })) delete S.radarEsc[e.key]; });
+    if (S.radarVelho) S.radarVelho = { itens: S.radarVelho.itens.filter(function (i) { return !tratadas[radarChave(i)]; }), listas: S.radarVelho.listas };
+  };
+  comCarga('Salvando as categorias…', corrente).then(function () {
+    fim();
+    S.radarSalvo = 'Salvo: ' + plural(feitos, 'compra', 'compras') + ' em ' + plural(escs.length, 'escolha', 'escolhas') + '.' + (pulados ? ' ' + plural(pulados, 'não confere', 'não conferem') + ' com a planilha e ficou de fora.' : '');
     render(); window.scrollTo(0, y);
-  }, function () { S.radarSalvando = false; render(); });
-}
-function radarSalvar(id) {
-  var R = radarAtual(), cat = (S.radarSel || {})[id]; if (!R) return;
-  radarGravar(radarVisiveis(R).filter(function (i) { return i.grupo === id; }), cat, function () { if (S.radarSel) delete S.radarSel[id]; });
-}
-function radarAplicar() {
-  var R = radarAtual(); if (!R) return;
-  radarGravar(radarMarcados(R), S.radarCatLote, function () { S.radarMarc = {}; S.radarCatLote = ''; S.radarSelModo = false; });
+  }, function () {
+    var salvas = Object.keys(tratadas).length; fim();
+    S.radarSalvo = 'Parou no meio: ' + salvas + ' de ' + plural(pares.length, 'compra', 'compras') + ' foram gravadas. O que faltou continua escolhido; toque em “Salvar tudo” para continuar.'; S.radarSalvoErro = true;
+    render();
+  });
 }
 /** O mês do calendário (o mês em aberto também aparece na lista do painel). */
 function mesDeHoje() { var d = new Date(); return { ano: d.getFullYear(), mes: d.getMonth() + 1 }; }
@@ -3070,20 +3127,8 @@ var ACOES = {
   radarVoltar: function () { S.radarSalvo = null; S.aba = S.radarDe || 'lancamentos'; render(); window.scrollTo(0, 0); },
   radarAnoSel: function (el) { var v = el.getAttribute('data-v'); S.radarAno = v === 'todos' ? 'todos' : +v; render(); },
   radarAbrirGrupo: function (el) { var id = el.getAttribute('data-v'); S.radarAbertos = S.radarAbertos || {}; S.radarAbertos[id] = !S.radarAbertos[id]; var y = window.scrollY; render(); window.scrollTo(0, y); },
-  radarSalvar: function (el) { radarSalvar(el.getAttribute('data-v')); },
-  radarModo: function () { S.radarSelModo = !S.radarSelModo; S.radarMarc = {}; S.radarCatLote = ''; render(); },
-  radarMarcar: function (el) { radarAlternar([el.getAttribute('data-v')], true); },
-  radarMarcarGrupo: function (el) {
-    var R = radarAtual(), id = el.getAttribute('data-v'); if (!R) return;
-    var its = radarVisiveis(R).filter(function (i) { return i.grupo === id; }), m = S.radarMarc || {}, todas = its.every(function (i) { return m[radarChave(i)]; });
-    radarAlternar(its.map(radarChave), !todas);
-  },
-  radarMarcarLista: function (el) {
-    var R = radarAtual(), l = el.getAttribute('data-v'); if (!R) return;
-    S.radarMarc = {}; S.radarCatLote = ''; radarVisiveis(R).forEach(function (i) { if (i.lista === l) S.radarMarc[radarChave(i)] = 1; }); render();
-  },
-  radarLimparMarcas: function () { S.radarMarc = {}; S.radarCatLote = ''; render(); },
-  radarAplicar: function () { radarAplicar(); },
+  radarSalvarTudo: function () { radarSalvarTudo(); },
+  radarLimpar: function () { S.radarEsc = {}; render(); },
   abrirRadar: function (el) {
     var p = el.getAttribute('data-v').split('|'), ref = { ano: +p[0], mes: +p[1] };
     editarLancamentoEm(p[2], +p[3], +p[4], ref);
@@ -3456,28 +3501,13 @@ function keepCampos(fn) {   // preserva o que já foi digitado no formulário ma
   fn();
   ids.forEach(function (i) { var e = document.getElementById(i); if (e && vals[i] != null) e.value = vals[i]; });
 }
-function radarAlternar(chaves, ligar) {
-  var R = radarAtual(); if (!R) return;
-  var m = S.radarMarc = S.radarMarc || {}, la = radarListaAtiva(R), y = window.scrollY;
-  var porChave = {}; R.itens.forEach(function (i) { porChave[radarChave(i)] = i; });
-  chaves.forEach(function (k) {
-    var i = porChave[k]; if (!i) return;
-    if (ligar) { if (la && la !== i.lista) return; m[k] = 1; la = la || i.lista; } else delete m[k];
-  });
-  if (!radarMarcados(R).length) S.radarCatLote = '';
-  else if (radarListaAtiva(R) !== (S.radarListaLote || '')) { S.radarCatLote = ''; }
-  S.radarListaLote = radarListaAtiva(R);
-  render(); window.scrollTo(0, y);
+function radarEscolher(chave, cat) {
+  S.radarEsc = S.radarEsc || {}; if (cat) S.radarEsc[chave] = cat; else delete S.radarEsc[chave];
+  var y = window.scrollY; render(); window.scrollTo(0, y);
 }
-function radarListaAtiva(R) { var l = radarMarcados(R)[0]; return l ? l.lista : ''; }
 var MUDANCAS = {
-  radarCatLote: function (el) {
-    S.radarCatLote = el.value; var b = el.parentNode.querySelector('[data-a="radarAplicar"]'); if (b) b.disabled = !el.value;
-  },
-  radarCat: function (el) {
-    S.radarSel = S.radarSel || {}; S.radarSel[el.getAttribute('data-v')] = el.value;
-    var b = el.parentNode.querySelector('[data-a="radarSalvar"]'); if (b) b.disabled = !el.value;
-  },
+  radarCatItem: function (el) { radarEscolher(el.getAttribute('data-v'), el.value); },
+  radarCat: function (el) { radarEscolher(el.getAttribute('data-v'), el.value); },
   evMacroEd: function (el) { S.evEd.macro[el.getAttribute('data-v')] = el.value; },
   evMarca: function (el) { var r = el.getAttribute('data-v'); if (el.checked) S.evEd.marc[r] = 1; else delete S.evEd.marc[r]; desenharEvento(true); },
 

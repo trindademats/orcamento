@@ -94,7 +94,7 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.6' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.8' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
@@ -243,13 +243,14 @@
       window.MOCK_RADAR_FEITOS = window.MOCK_RADAR_FEITOS || {};
       return demora({ itens: radarDe_(rg, lst.familia, lst.trindade, {}).filter(function (i) { return !MOCK_RADAR_FEITOS[i.id + '|' + i.ano + i.mes]; }), listas: lst }, 400);
     }
-    if (acao === 'categorizarRadar') {   // como o servidor de verdade: a mudança só vale quando a gravação termina
+    if (acao === 'categorizarRadar') {   // como o servidor de verdade: a mudança só vale quando a gravação do pacote termina
       return new Promise(function (ok) { setTimeout(function () {
-        var rgx = regMock().reg, tudo = radarDe_(rgx, CATS.slice(0, 24), cfg.categoriasPessoais || [], {});
+        var rgx = regMock().reg, tudo = radarDe_(rgx, CATS.slice(0, 24), cfg.categoriasPessoais || [], {}), n = 0;
         window.MOCK_RADAR_FEITOS = window.MOCK_RADAR_FEITOS || {};
-        tudo.forEach(function (i) { (d.itens || []).forEach(function (x) { if (x.destino === i.destino && Number(x.linha) === Number(i.linha)) MOCK_RADAR_FEITOS[i.id + '|' + i.ano + i.mes] = 1; }); });
-        ok({ ok: true, feitos: (d.itens || []).length, pulados: 0 });
-      }, 1500); });
+        (d.blocos || []).forEach(function (bl) { (bl.itens || []).forEach(function (x) { n++;
+          tudo.forEach(function (i) { if (x.destino === i.destino && Number(x.linha) === Number(i.linha)) MOCK_RADAR_FEITOS[i.id + '|' + i.ano + i.mes] = 1; }); }); });
+        ok({ ok: true, feitos: n, pulados: 0 });
+      }, 900); });
     }
     if (acao === 'lojas') {
       var dicM = [{ chave: 'CONDOM', nome: 'Condomínio', categoria: 'DESPESAS CASA' }, { chave: 'CONDOMÍNIO', nome: 'Condomínio', categoria: 'DESPESAS CASA' },
