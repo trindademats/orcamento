@@ -94,7 +94,7 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.1' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.2' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
@@ -204,16 +204,16 @@
     if (acao === 'parteA') return demora({ simulacao: d.simular, mudancas: d.simular ? [{ celula: 'App_Calc!B1', de: '...{TRIM(Relatorio!$B$12:$B$34);TRIM(Relatorio!$B$38)}...', para: '...FILTER(TRIM($F$2:$F$60);$F$2:$F$60<>"")...' }] : [], conferencia: '✓ blocos conferem' });
     if (acao === 'virarAno') return demora({ simulacao: d.simular, ano: d.ano, passos: ['Criar ANO27 (tabela Registros27) a partir de ANO26, com 1 linha vazia.', 'Criar Lançamentos27 com 12 parcelas que continuam.'], avisos: [], continuacoes: [{ descricao: 'AMAZON BR 10x(out-jul27)', valores: 7, origem: 'rótulo' }] });
     if (acao === 'lancamentos') {
-      var k = d.ano * 100 + d.mes, itens = [];
+      var k = d.ano * 100 + d.mes, itens = [], famM = mapaCats_(CATS.slice(0, 24));
       xp.filter(function (x) { return x.k === k; }).forEach(function (x) {
         itens.push({ id: 'X' + x.linha, destino: 'XP', linha: x.linha, origem: /Condom|Internet|Gás|Netflix|Educação|Planos|Luz/.test(x.nome) ? 'FIX' : 'XP', data: x.data, descricao: x.nome, original: x.estab, chave: x.estab,
-          valor: x.valor, parcela: x.parcela, categoria: x.categoria, pessoa: x.categoria === 'PESSOAL' ? 'Trindade' : x.categoria === 'PESSOAL THUANY' ? 'Thuany' : 'Família', subitens: null,
+          valor: x.valor, parcela: x.parcela, categoria: x.categoria, pessoa: x.categoria === 'PESSOAL' ? 'Trindade' : x.categoria === 'PESSOAL THUANY' ? 'Thuany' : 'Família', subitens: null, selos: selosXP_(x.categoria, x.estab, famM) || [],
           evento: (eventosTrilha['XP|2026|' + x.linha] || {}).evento || '', macro: (eventosTrilha['XP|2026|' + x.linha] || {}).macro || '' });
       });
       thuany.filter(function (t) { return t.valores[k] != null; }).forEach(function (t) {
         var sub = detalhes[t.descricao] || null;
         itens.push({ id: 'T' + t.linha, destino: 'THUANY', linha: t.linha, origem: 'SAN', data: '', descricao: t.descricao, original: t.descricao, valor: t.valores[k], parcela: '-',
-          categoria: t.categoria, pessoa: { Trindade: 'Família', Meu: 'Thuany', 'Mãe': 'Mãe Thuany', 'Só Trindade': 'Trindade' }[t.pessoa] || '', subitens: sub });
+          categoria: t.categoria, pessoa: { Trindade: 'Família', Meu: 'Thuany', 'Mãe': 'Mãe Thuany', 'Só Trindade': 'Trindade' }[t.pessoa] || '', selos: selosThuany_(t.pessoa, t.categoria, famM), subitens: sub });
       });
       pessoal.filter(function (r) { return r.k === k; }).forEach(function (r) { itens.push({ id: 'P' + r.linha, destino: 'PESSOAL', linha: r.linha, origem: r.origem, data: r.data, descricao: r.desc, original: r.desc,
         valor: r.valor, parcela: r.parcela, categoria: r.categoria, pessoa: 'Trindade', evento: r.evento, subitens: null }); });

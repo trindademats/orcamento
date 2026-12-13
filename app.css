@@ -233,6 +233,16 @@ select { appearance: auto; }
   .subs .s { grid-template-columns: 170px minmax(0,1fr) 80px 80px; }
 }
 @media (max-width: 959px) { .tela .grade > div { display: contents; } .tela .grade { display: contents; } }
+/* Painel da família: mesma ordem do celular; no computador as duas colunas são equilibradas por equilibrarGrade() */
+.grade-o, .grade-o > .gcol { display: contents; }
+.gi { min-width: 0; }
+@media (min-width: 960px) {
+  .tela .grade-o { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  .tela .grade-o > .gcol { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+}
+.kq-abas { margin: 6px 0 4px; }
+.kq-det { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.kq-det .aviso { margin-top: 2px; }
 
 /* repasse invertido (Trindade → Thuany) sempre em vermelho */
 .cab span .alta, .cab .alta, .total-repasse b.alta, .total-repasse .alta, .kpi .alta, .kpi .num.alta { color: var(--alta); }
