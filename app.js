@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.8';
+var VERSAO_SITE = '0.7.9';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -158,8 +158,13 @@ function apiBruto(acao, dados) {
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular)) { limparCachePainel(); invalidarRadar(); }
   if (ACOES_QUE_GRAVAM[acao] && !(dados && dados.simular) && !MOCK) { clearTimeout(S.tAquecer); S.tAquecer = setTimeout(function () { api('aquecer', { ano: (S.ref || {}).ano }).catch(function () { }); }, 5000); }
   if (MOCK) return window.MockAPI(acao, dados || {});
-  return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }) })
-    .catch(function () {   // "Failed to fetch": a conexão caiu ou o Google derrubou o pedido (passou de 6 min) sem resposta legível
+  // limite de tempo: a tela nunca fica esperando para sempre (o Google derruba qualquer pedido perto de 6 minutos)
+  var limite = acao === 'foraDoRadar' || acao === 'lancamentos' ? 90000 : acao === 'categorizarRadar' ? 180000 : 420000;
+  var corta = window.AbortController ? new AbortController() : null, relogio = corta && setTimeout(function () { corta.abort(); }, limite);
+  return fetch(CONF.API_URL, { method: 'POST', body: JSON.stringify({ token: S.token, acao: acao, dados: dados || {} }), signal: corta ? corta.signal : undefined })
+    .then(function (r) { return r.text().then(function (t) { clearTimeout(relogio); return { ok: r.ok, status: r.status, json: function () { return JSON.parse(t); } }; }); })
+    .catch(function () {
+      clearTimeout(relogio);   // "Failed to fetch": a conexão caiu ou o Google derrubou o pedido (passou de 6 min) sem resposta legível
       var e = new Error(acao === 'lerFonte' ? 'A conexão caiu antes da resposta chegar (o leitor pode ter passado do tempo). Se foi a fatura do Santander ou os prints, use a "Coleta manual" logo abaixo do cartão.'
         : 'Não consegui falar com o servidor (sem internet ou o servidor demorou demais). Tente de novo.');
       e.codigo = 'REDE'; throw e;
@@ -416,10 +421,10 @@ function buscarRadar() {
   api('foraDoRadar', {}).then(function (r) {
     S.radarCarregando = false;
     if (g !== (S.radarGer || 0)) { buscarRadar(); return; }
-    S.radar = r; S.radarVelho = null;
+    S.radar = r; S.radarVelho = null; S.radarFalhou = 0;
     var a = document.activeElement;
     if (!(a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) && !S.ed) render();
-  }, function () { S.radarCarregando = false; S.radarFalhou = Date.now(); });
+  }, function () { S.radarCarregando = false; S.radarFalhou = Date.now(); if (S.aba === 'radar' && !S.ed) render(); });
 }
 /** Contador do menu (todos os anos): bolinha vermelha = grave, amarela = estatística. */
 function selosRadarNav() {
@@ -432,11 +437,13 @@ function selosRadarNav() {
 function faixaRadarLanc() {
   var R = radarAtual();
   if (!R) return '<div class="rd-faixa neutra"><span class="rd-txt">Conferindo as categorias…</span></div>';
+  var nTx = (R.textos || []).filter(function (t) { return t.ano === S.ref.ano && t.mes === S.ref.mes; }).length;
   var ref = S.ref, doMes = R.itens.filter(function (i) { return i.ano === ref.ano && i.mes === ref.mes; }), c = radarContar(doMes), fora = R.itens.length - doMes.length, cls, txt;
   if (c.grave) { cls = 'grave'; txt = '<b>● ' + plural(c.grave, 'grave', 'graves') + '</b>' + (c.estat ? ', ' + c.estat + ' sem categoria' : '') + ' · repasse incompleto'; }
   else if (c.estat) { cls = 'estat'; txt = '<b>●</b> ' + plural(c.estat, 'compra sem categoria', 'compras sem categoria') + ' neste mês'; }
   else if (fora) { cls = 'ok'; txt = '✓ Este mês está certo · ' + fora + ' em outros meses'; }
   else { cls = 'ok'; txt = '✓ Tudo categorizado neste mês'; }
+  if (nTx) { if (cls === 'ok') { cls = 'estat'; txt = '<b>⚠</b> ' + plural(nTx, 'valor gravado como texto', 'valores gravados como texto') + ' neste mês'; } else txt += ' · ⚠ ' + nTx + ' como texto'; }
   return '<button class="rd-faixa ' + cls + '" data-a="radarAbrir" data-v="todos"><span class="rd-txt">' + txt + '</span><span class="rd-seta">Radar ›</span></button>';
 }
 /** Painel · mês: só aparece se existe item grave no mês (o repasse está errado). */
@@ -550,6 +557,12 @@ function radarSecao(R, itens, grave) {
   return h;
 }
 /** Aviso fixo no alto: algo está rodando (com barra de progresso quando é a gravação das escolhas). */
+function radarTextos(R) {
+  var a = S.radarAno, l = (R.textos || []).filter(function (t) { return a === undefined || a === 'todos' || t.ano === a; });
+  if (!l.length) return '';
+  return '<div class="card rd-textos"><b>⚠ ' + plural(l.length, 'valor gravado como texto', 'valores gravados como texto') + '</b><span class="suave">A planilha não soma esses valores, e o total dela fica diferente do app. Corrija a célula para número na planilha da Thuany.</span>' +
+    l.map(function (t) { return '<div class="item"><div class="meio"><b>' + esc(t.descricao) + '</b><small>' + esc(t.aba) + ' · célula ' + esc(t.cel) + ' · ' + esc(MESES[t.mes - 1].slice(0, 3)) + '/' + t.ano + '</small></div><span class="valor">' + brl(t.valor) + '</span></div>'; }).join('') + '</div>';
+}
 function radarAvisoOcupado(msg) {
   var P = S.radarProg;
   if (P) { var pc = P.total ? Math.round(100 * P.feitas / P.total) : 0;
@@ -563,11 +576,14 @@ function radarProgAtualizar() {
 }
 function telaRadar() {
   var R = radarAtual(), h = topo('Lançamentos', 'Radar', '<button class="chip" data-a="radarVoltar">‹ Voltar</button>');
-  if (!R) { buscarRadar(); return h + '<div class="carregando"><div class="roda"></div>Conferindo as categorias…</div>'; }
+  var falhou = !S.radar && S.radarFalhou && !S.radarCarregando;
+  var tentar = '<div class="card rd-falhou"><b>Não consegui atualizar o radar</b><span class="suave">' + (R ? 'A lista abaixo pode estar desatualizada.' : 'Confira a conexão e tente de novo.') + '</span><button class="botao sec" data-a="radarTentar">Tentar de novo</button></div>';
+  if (!R) { if (falhou) return h + tentar; buscarRadar(); return h + '<div class="carregando"><div class="roda"></div>Conferindo as categorias…</div>'; }
   // enquanto algo roda (abrir um lançamento, salvar, reler o radar) a lista fica travada e o aviso aparece por cima: nada de clique sem resposta
-  var msg = S.ocupado || (!S.radar ? 'Atualizando o radar…' : ''), blq = !!msg;
+  var msg = S.ocupado || (!S.radar && !falhou ? 'Atualizando o radar…' : ''), blq = !!msg;
   if (blq) h += radarAvisoOcupado(msg);
   if (S.radarSalvo) h += '<div class="rd-salvo' + (S.radarSalvoErro ? ' erro' : '') + '" role="status">' + (S.radarSalvoErro ? '' : '✓ ') + esc(S.radarSalvo) + '</div>';
+  if (falhou) h += tentar;
   var corpo = telaRadarCorpo(R);
   return h + (blq ? '<div class="rd-bloq">' + corpo + '</div>' : corpo);
 }
@@ -580,29 +596,35 @@ function telaRadarCorpo(R) {
   h += '<div class="chips rolar rd-anos"><button class="chip ' + (sel === 'todos' ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="todos">Todos ' + pts(tot) + '</button>' + lista.map(function (a) {
     return '<button class="chip ' + (sel === a ? 'ativo' : '') + '" data-a="radarAnoSel" data-v="' + a + '">' + a + ' ' + pts(radarContar(R.itens, function (i) { return i.ano === a; })) + '</button>';
   }).join('') + '</div>' + caixaErro();
-  var itens = radarVisiveis(R), escs = radarEscolhas(R);
-  if (!itens.length && !escs.length) return h + '<div class="card rd-vazio"><b>✓ Tudo categorizado</b><span class="suave">' + (sel === 'todos' ? 'Nenhuma compra sem categoria em nenhum ano.' : 'Nenhuma compra sem categoria em ' + sel + '.') + '</span></div>';
+  var itens = radarVisiveis(R), escs = radarEscolhas(R), pend = (S.pendentes || []).length;
+  h += radarTextos(R);
+  if (!itens.length && !escs.length) return h + (pend ? radarBarra(escs) : '') + '<div class="card rd-vazio"><b>✓ Tudo categorizado</b><span class="suave">' + (sel === 'todos' ? 'Nenhuma compra sem categoria em nenhum ano.' : 'Nenhuma compra sem categoria em ' + sel + '.') + '</span></div>';
   var gr = itens.filter(function (i) { return i.gravidade === 'grave'; }), es = itens.filter(function (i) { return i.gravidade !== 'grave'; });
   if (itens.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Escolha a categoria de cada loja ou compra. Nada é gravado até tocar em “Salvar tudo”, na barra de baixo.</div>';
   if (gr.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras da família sem categoria (ou fora da lista) e linhas sem “de quem é”: o rateio e o total do painel ficam errados enquanto não forem corrigidas.</div>' + radarSecao(R, gr, true);
   if (es.length) h += '<div class="info" style="font-size:12.5px;line-height:1.45">Compras pessoais sem categoria: não mudam o repasse, mas entram nas estatísticas como “sem categoria”.</div>' + radarSecao(R, es, false);
-  if (escs.length) h += radarBarra(escs);
+  if (escs.length || pend) h += radarBarra(escs);
   return h;
 }
-/** Barra de baixo: aparece quando há categorias escolhidas e ainda não gravadas. */
+/** Barra de baixo do Radar, a única: categorias escolhidas aqui e mudanças guardadas pelo editor. */
 function radarBarra(escs) {
-  var n = radarPares(escs).length;
-  return '<div class="rd-espaco"></div><div class="rd-barra"><div class="rd-bin"><div class="rd-bsup"><b>' + plural(escs.length, 'escolha', 'escolhas') + ' · ' + plural(n, 'compra', 'compras') + '</b><span>ainda não gravadas</span>' +
-    '<button class="chip peq-chip" data-a="radarLimpar">Limpar escolhas</button></div>' +
+  var n = radarPares(escs).length, pend = (S.pendentes || []).length, partes = [];
+  if (escs.length) partes.push(plural(escs.length, 'escolha', 'escolhas') + ' · ' + plural(n, 'compra', 'compras'));
+  if (pend) partes.push(plural(pend, 'mudança guardada', 'mudanças guardadas'));
+  return '<div class="rd-espaco"></div><div class="rd-barra"><div class="rd-bin"><div class="rd-bsup"><b>' + partes.join(' + ') + '</b><span>ainda sem gravar</span></div>' +
+    '<div class="rd-bbot">' + (escs.length ? '<button class="chip peq-chip" data-a="radarLimpar">Limpar escolhas</button>' : '') + (pend ? '<button class="chip peq-chip" data-a="descartarPendentes">Descartar mudanças</button>' : '') + '</div>' +
     '<button class="botao" data-a="radarSalvarTudo">Salvar tudo</button></div></div>';
 }
 var RADAR_PACOTE = 25;
-/** Grava todas as escolhas, cada compra na sua planilha/aba/ano, em pacotes seguidos com barra de progresso. */
+/**
+ * Grava tudo o que está pendente no Radar, com uma barra de progresso só: primeiro as categorias escolhidas (em pacotes; não movem linhas),
+ * depois as mudanças guardadas pelo editor (que podem mover linhas).
+ */
 function radarSalvarTudo() {
-  if (S.ocupado || S.radarSalvando) return;
-  var R = radarAtual(), escs = radarEscolhas(R); if (!R || !escs.length) return;
-  var pares = radarPares(escs), pacotes = radarEmPacotes(pares, RADAR_PACOTE), feitos = 0, pulados = 0, tratadas = {}, y = window.scrollY;
-  S.radarSalvando = true; S.radarSalvo = null; S.radarSalvoErro = false; S.radarProg = { feitas: 0, total: pares.length };
+  if (S.ocupado || S.radarSalvando || S.salvandoPend) return;
+  var R = radarAtual(), escs = radarEscolhas(R), pend = (S.pendentes || []).slice(); if (!R || (!escs.length && !pend.length)) return;
+  var pares = radarPares(escs), pacotes = radarEmPacotes(pares, RADAR_PACOTE), feitos = 0, pulados = 0, tratadas = {}, mud = null, y = window.scrollY;
+  S.radarSalvando = true; S.radarSalvo = null; S.radarSalvoErro = false; S.radarProg = { feitas: 0, total: pares.length + pend.length };
   var corrente = Promise.resolve();
   pacotes.forEach(function (pk) {
     corrente = corrente.then(function () {
@@ -612,19 +634,28 @@ function radarSalvarTudo() {
       });
     });
   });
+  if (pend.length) corrente = corrente.then(function () {
+    return executarPendentes(pend, function (n) { S.radarProg.feitas = pares.length + n; radarProgAtualizar(); }).then(function (r) { mud = r; });
+  });
   var fim = function () {
-    S.radarSalvando = false; S.radarProg = null; S.lanc = null; S.anual = null;
+    S.radarSalvando = false; S.radarProg = null; S.lanc = null; S.anual = null; S.evDet = null; limparCachePainel();
     // tira as escolhas que já foram gravadas; as que não chegaram a rodar continuam
     escs.forEach(function (e) { if (e.itens.every(function (i) { return tratadas[radarChave(i)]; })) delete S.radarEsc[e.key]; });
-    if (S.radarVelho) S.radarVelho = { itens: S.radarVelho.itens.filter(function (i) { return !tratadas[radarChave(i)]; }), listas: S.radarVelho.listas };
+    if (S.radarVelho) S.radarVelho = { itens: S.radarVelho.itens.filter(function (i) { return !tratadas[radarChave(i)]; }), listas: S.radarVelho.listas, textos: S.radarVelho.textos };
   };
-  comCarga('Salvando as categorias…', corrente).then(function () {
+  comCarga('Salvando…', corrente).then(function () {
     fim();
-    S.radarSalvo = 'Salvo: ' + plural(feitos, 'compra', 'compras') + ' em ' + plural(escs.length, 'escolha', 'escolhas') + '.' + (pulados ? ' ' + plural(pulados, 'não confere', 'não conferem') + ' com a planilha e ficou de fora.' : '');
+    var txt = [];
+    if (pares.length) txt.push(plural(feitos, 'compra', 'compras') + ' em ' + plural(escs.length, 'escolha', 'escolhas'));
+    if (mud) txt.push(plural(mud.feitos, 'mudança guardada', 'mudanças guardadas'));
+    var falhou = mud && mud.falhas.length;
+    S.radarSalvo = 'Salvo: ' + txt.join(' e ') + '.' + (pulados ? ' ' + plural(pulados, 'não confere', 'não conferem') + ' com a planilha e ficou de fora.' : '') +
+      (falhou ? ' Não deu para salvar: ' + mud.falhas.join(' · ') + '. Essas continuam guardadas.' : '');
+    S.radarSalvoErro = !!falhou;
     render(); window.scrollTo(0, y);
   }, function () {
     var salvas = Object.keys(tratadas).length; fim();
-    S.radarSalvo = 'Parou no meio: ' + salvas + ' de ' + plural(pares.length, 'compra', 'compras') + ' foram gravadas. O que faltou continua escolhido; toque em “Salvar tudo” para continuar.'; S.radarSalvoErro = true;
+    S.radarSalvo = 'Parou no meio: ' + salvas + ' de ' + plural(pares.length, 'compra', 'compras') + ' foram gravadas. O que faltou continua marcado; toque em “Salvar tudo” para continuar.'; S.radarSalvoErro = true;
     render();
   });
 }
@@ -1516,10 +1547,8 @@ function passosDe(p) {
   } else if (m.ev) passos.push(function () { return api('definirEvento', { destino: i.destino, ano: ano, linha: i.linha, evento: e.ev, macro: e.ev ? e.ma : '' }); });
   return passos;
 }
-/** Grava todas as mudanças guardadas, uma depois da outra, e recarrega uma vez só no fim. */
-function salvarPendentes() {
-  var lista = (S.pendentes || []).slice(); if (!lista.length || S.salvandoPend) return;
-  S.salvandoPend = { feito: 0, total: lista.length };
+/** Grava as mudanças guardadas, uma depois da outra. aoAndar(feitos) a cada uma; resolve com { feitos, falhas }. */
+function executarPendentes(lista, aoAndar) {
   // linhas que podem mudar de lugar (de quem é na aba Pessoal / ANO) vão por último, de baixo para cima, para não deslocar as outras
   lista.sort(function (a, b) { var ma = mudancasEd(Object.assign({}, a.e, { i: a.i })).pes, mb = mudancasEd(Object.assign({}, b.e, { i: b.i })).pes;
     return (ma - mb) || (ma && mb ? b.i.linha - a.i.linha : 0); });
@@ -1527,26 +1556,32 @@ function salvarPendentes() {
   lista.forEach(function (x) {
     p = p.then(function () {
       var q = Promise.resolve(); passosDe(x).forEach(function (f) { q = q.then(f); });
-      return q.then(function () { feitos++; S.salvandoPend.feito = feitos; atualizarBarraPend(); S.pendentes = S.pendentes.filter(function (y) { return y.k !== x.k; }); guardarPendentes(); },
+      return q.then(function () { feitos++; S.pendentes = S.pendentes.filter(function (y) { return y.k !== x.k; }); guardarPendentes(); if (aoAndar) aoAndar(feitos); },
         function (err) { falhas.push(semParcelaUnica(x.i.descricao) + ': ' + ((err && err.message) || err)); });
     });
   });
+  return p.then(function () { return { feitos: feitos, falhas: falhas }; });
+}
+function salvarPendentes() {
+  var lista = (S.pendentes || []).slice(); if (!lista.length || S.salvandoPend) return;
+  S.salvandoPend = { feito: 0, total: lista.length };
+  var p = executarPendentes(lista, function (n) { S.salvandoPend.feito = n; atualizarBarraPend(); });
   render();
-  p.then(function () { S.salvandoPend = null; }, function () { S.salvandoPend = null; });
-  p.then(function () {
-    S.lanc = null; S.evDet = null; S.anual = null; limparCachePainel();
+  p.then(function (r) {
+    S.salvandoPend = null; S.lanc = null; S.evDet = null; S.anual = null; limparCachePainel();
     S.voltarRolagem = window.scrollY;   // depois de recarregar a lista, volta para onde estava
-    if (falhas.length) S.erro = 'Não deu para salvar: ' + falhas.join(' · ') + '. Essas continuam guardadas.';
-    else toast(plural(feitos, 'mudança salva', 'mudanças salvas') + '.');
+    if (r.falhas.length) S.erro = 'Não deu para salvar: ' + r.falhas.join(' · ') + '. Essas continuam guardadas.';
+    else toast(plural(r.feitos, 'mudança salva', 'mudanças salvas') + '.');
     if (S.aba === 'painel' && S.painel) return trocarMesPainel(S.painel.ref.ano, S.painel.ref.mes);
     if (S.rev && S.aba === 'revisao') return abrirRevisao(true);
     render();
-  });
+  }, function () { S.salvandoPend = null; render(); });
 }
 /** Barra fixa com as mudanças guardadas: Salvar tudo / Descartar. */
 function atualizarBarraPend() { var b = document.querySelector('.barra-pend'); if (b) b.outerHTML = barraPendentes(); }
 function barraPendentes() {
   var sp = S.salvandoPend;
+  if (S.aba === 'radar') return '';   // no Radar a barra é uma só (radarBarra)
   if (sp) return '<div class="barra-pend salvando"><span><b>Salvando ' + Math.min(sp.feito + 1, sp.total) + ' de ' + sp.total + '…</b></span><span class="barra-prog"><i style="width:' + Math.round(sp.feito / sp.total * 100) + '%"></i></span></div>';
   var n = (S.pendentes || []).length; if (!n) return '';
   return '<div class="barra-pend"><span><b>' + plural(n, 'mudança guardada', 'mudanças guardadas') + '</b></span>' +
@@ -2366,6 +2401,7 @@ function revNu(i, k) {
   var orig = { ultima: 'como da última vez', taxa: 'taxa: entra no pessoal do Trindade', 'sugestão da IA': 'sugestão da IA' }[i.sugestaoDe] || i.sugestaoDe || '';
   var info = esc(String(i.data || '').slice(0, 5)) + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (orig ? ' · ' + esc(orig) : '');
   var h = '<div class="rev-item' + (nuPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('NU') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
+    '<input class="nome-amigavel" data-c="revNuNome" data-v="' + k + '" value="' + esc(i.nome || '') + '" placeholder="Nome amigável (vazio = como veio na fatura)" aria-label="Nome amigável">' +
     '<div class="chips peq">' + [['Trindade', 'Trindade'], ['Família', 'Família'], ['Thuany', 'Thuany']].map(function (p) { return '<button class="chip ' + (i.pessoa === p[0] ? 'ativo' : '') + '" data-a="revNuPessoa" data-v="' + k + ':' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Trindade') {
     h += '<select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria pessoal">' + opcoesPessoais(i.categoria, 'Escolher categoria') + '</select>';
@@ -2374,7 +2410,7 @@ function revNu(i, k) {
       '<div class="info">Vai para a ANO com o selo NU e entra no rateio.</div>';
   } else if (i.pessoa === 'Thuany') h += '<div class="info">Vai para a ANO como PESSOAL THUANY: a Thuany repassa o valor inteiro ao Trindade.</div>';
   if (i.pessoa) h += caixasEvento('nu', k, i);
-  if (i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe) && !difereDaRegra(i)))
+  if (i.pessoa && !(i.sugestaoDe && /^regra/.test(i.sugestaoDe) && !difereDaRegra(i) && !i.nome))
     h += '<label class="info" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:18px;min-height:18px" data-c="revLembrarNu" data-v="' + k + '"' + (i.lembrar ? ' checked' : '') + '> Lembrar esta escolha para ' + esc(nucleo(i.descricao)) + '</label>';
   return h + '</div>';
 }
@@ -2455,9 +2491,9 @@ function lancarRev(soConcluir) {
     });
     if (r.nu) { dados.nu = []; r.nu.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || nuPendente(i)) return;
-      dados.nu.push({ chave: i.chave, data: i.data, descricao: i.descricao, original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
+      dados.nu.push({ chave: i.chave, data: i.data, descricao: i.descricao, nome: String(i.nome || '').trim(), original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
         categoria: i.pessoa === 'Thuany' ? '' : i.categoria, evento: i.evento || '', macro: i.evento ? i.macro || '' : '', forcar: !!i.duplicado });
-      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Thuany' ? '' : i.categoria || '', origem: 'NU' });
+      if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Thuany' ? '' : i.categoria || '', origem: 'NU', nome: String(i.nome || '').trim(), soNome: String(i.nome || '').trim() ? true : undefined });
     }); }
   }
   dados.concluir = pend === 0;   // depois deste lançamento não sobra nada pendente
@@ -3128,6 +3164,7 @@ var ACOES = {
   radarAnoSel: function (el) { var v = el.getAttribute('data-v'); S.radarAno = v === 'todos' ? 'todos' : +v; render(); },
   radarAbrirGrupo: function (el) { var id = el.getAttribute('data-v'); S.radarAbertos = S.radarAbertos || {}; S.radarAbertos[id] = !S.radarAbertos[id]; var y = window.scrollY; render(); window.scrollTo(0, y); },
   radarSalvarTudo: function () { radarSalvarTudo(); },
+  radarTentar: function () { S.radarFalhou = 0; S.radarCarregando = false; buscarRadar(); render(); },
   radarLimpar: function () { S.radarEsc = {}; render(); },
   abrirRadar: function (el) {
     var p = el.getAttribute('data-v').split('|'), ref = { ano: +p[0], mes: +p[1] };
@@ -3545,6 +3582,7 @@ var MUDANCAS = {
     if (p[0] === 'nu') i.mexido = true;
     mudouItem(i); render();
   },
+  revNuNome: function (el) { var i = S.rev.nu.itens[+el.getAttribute('data-v')]; i.nome = el.value.trim(); mudouItem(i); },
   revLembrarNu: function (el) { var i = S.rev.nu.itens[+el.getAttribute('data-v')]; i.lembrar = el.checked; mudouItem(i); },
   revLembrar: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.lembrar = el.checked; mudouItem(i); },
   cfgNum: function (el) { var n = lerValor(el.value); if (!(n >= 0)) { toast('Valor inválido'); return; } var o = {}; o[el.getAttribute('data-v')] = n; salvarCfg(o); },

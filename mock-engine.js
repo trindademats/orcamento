@@ -984,7 +984,7 @@ function idsPlanilhas_() { return String(prop_('ORCAMENTO_ID') || '').slice(-8) 
 
 function obterRegistros_(anos) {
   var tempos = { cache: true }, t = Date.now();
-  var chave = 'reg:' + idsPlanilhas_() + ':' + anos.join(',') + ':' + versaoCache_();
+  var chave = 'reg:' + VERSAO + ':' + idsPlanilhas_() + ':' + anos.join(',') + ':' + versaoCache_();
   var guardado = lerCacheGrande_(chave);
   if (guardado) { tempos.lerMemoria = Date.now() - t; return { reg: guardado.reg, familia: guardado.familia, tempos: tempos }; }
   tempos.cache = false;
@@ -993,7 +993,7 @@ function obterRegistros_(anos) {
   var fixos = anos.filter(anoFixo_), vivos = anos.filter(function (a) { return !anoFixo_(a); });
   var reg = { xp: [], thuany: [], pessoal: null }, lidos = [];
   fixos.forEach(function (a) {
-    var k = 'regAno:' + idsPlanilhas_() + ':' + a + ':' + versaoFixa_(), g = lerCacheGrande_(k);
+    var k = 'regAno:' + VERSAO + ':' + idsPlanilhas_() + ':' + a + ':' + versaoFixa_(), g = lerCacheGrande_(k);
     if (!g) { g = { xp: lerRegistrosXP_([a]), thuany: lerRegistrosThuany_([a]) }; gravarCacheGrande_(k, g); lidos.push(a); }
     reg.xp = reg.xp.concat(g.xp); reg.thuany = reg.thuany.concat(g.thuany);
   });
@@ -1161,12 +1161,13 @@ function lerRegistrosThuany_(anos) {
     var NV = novasThu_();
     sh.getRange(LINHA_DADOS, 1, n, larg).getValues().forEach(function (l, i) {
       if (!l[0]) return;
-      var valores = {}, tem = false;
+      var valores = {}, tem = false, textos = [];
       Object.keys(colMes).forEach(function (c) {
         var x = l[c] === '' ? NaN : numero_(l[c]);
-        if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true; }
+        if (isFinite(x) && x) { valores[colMes[c]] = (valores[colMes[c]] || 0) + x; tem = true;
+          if (typeof l[c] === 'string') textos.push({ k: colMes[c], cel: letraColuna_(+c + 1) + (LINHA_DADOS + i), valor: x }); }
       });
-      if (tem) out.push({ ano: a, linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: pessoaDaPlanilhaThu_(l[1], NV), categoria: lay.padrao ? catCanonica_(l[2]) : '', legado: !lay.padrao, valores: valores });
+      if (tem) out.push({ ano: a, textos: textos.length ? textos : undefined, aba: sh.getName(), linha: LINHA_DADOS + i, descricao: String(l[0]).trim(), pessoa: pessoaDaPlanilhaThu_(l[1], NV), categoria: lay.padrao ? catCanonica_(l[2]) : '', legado: !lay.padrao, valores: valores });
     });
   });
   return out;
@@ -1299,6 +1300,8 @@ function painelDaMemoria_(reg, cfg, ano, mes, etapa) {
   if (chave) gravarCacheGrande_(chave, p);
   return p;
 }
+
+function letraColuna_(n) { var s = ''; while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; }
 /**
  * Leitores.gs — leitura do PDF do Santander e dos prints do extrato com o Gemini.
  * O Gemini só EXTRAI o que está escrito; quem decide o que entra, agrupa e confere é o código (Regras.gs).
@@ -2635,6 +2638,15 @@ function assinaturasDe_(porMes, K, fixosNomes, fechado) {
   });
   itens.sort(function (a, b) { return (b.avisos.length - a.avisos.length) || ((b.valor || 0) - (a.valor || 0)); });
   return { total: Math.round(itens.reduce(function (s, x) { return s + (x.valor || 0); }, 0) * 100) / 100, itens: itens };
+}
+
+/** Valores da planilha da Thuany gravados como texto: o app lê, mas as somas da planilha ignoram. */
+function textosDe_(reg) {
+  var out = [];
+  (reg.thuany || []).forEach(function (t) {
+    (t.textos || []).forEach(function (x) { out.push({ ano: Math.floor(x.k / 100), mes: x.k % 100, aba: t.aba, cel: x.cel, descricao: t.descricao, valor: x.valor }); });
+  });
+  return out.sort(function (a, b) { return (b.ano * 100 + b.mes) - (a.ano * 100 + a.mes); });
 }
 function nomesDoAno_(a) { return { abaANO: "ANO" + String(a).slice(2), abaThuany: "Lançamentos" + String(a).slice(2) }; }
 function lerConfig_() { return window.MOCK_CFG || {}; }
