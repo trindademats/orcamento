@@ -1174,6 +1174,31 @@ function lerRegistrosThuany_(anos) {
 }
 
 /**
+ * Mês que o app abre: o mais adiantado que já recebeu fatura ou extrato (XP, Santander, débitos, Nubank; contas da casa não contam);
+ * sem envio adiantado, o mês atual, ou o seguinte a partir do dia 25. Envio fora do mês atual/seguinte vira aviso.
+ */
+function mesDeTrabalho_(hoje) {
+  var kHoje = chaveMes_(hoje.getFullYear(), hoje.getMonth() + 1), prox = somarMesChave_(kHoje, 1);
+  var padrao = hoje.getDate() >= 25 ? prox : kHoje, adiante = 0, atrasado = null;
+  try {
+    var sh = abaRascunhos_(), n = sh.getLastRow() - 1;
+    if (n > 0) sh.getRange(2, 1, n, 1).getDisplayValues().forEach(function (l) {
+      var m = String(l[0]).match(/^(\d{4})-(\d{2})$/); if (!m) return;
+      var k = chaveMes_(+m[1], +m[2]);
+      if (k < somarMesChave_(kHoje, -2) || k === kHoje) return;   // meses antigos não mudam o mês que abre
+      var r = lerRascunho_(+m[1], +m[2]), L = (r && r.leituras) || {};
+      var quando = ['XP', 'SAN', 'DEB', 'NU'].reduce(function (q, f) { return L[f] ? Math.max(q, new Date(L[f].quando || 0).getTime() || 1) : q; }, 0);
+      if (!quando) return;
+      if (k > kHoje) adiante = Math.max(adiante, k);
+      else if (hoje.getTime() - quando < 3 * 864e5 && (!atrasado || quando > atrasado.quando)) atrasado = { k: k, quando: quando };
+    });
+  } catch (e) { }
+  var k = adiante || padrao, nome = function (x) { var d = deChave_(x); return MESES[d.mes - 1].toLowerCase() + '/' + d.ano; };
+  var estranho = adiante > prox ? adiante : (atrasado ? atrasado.k : 0);
+  return { k: k, aviso: estranho ? 'Há envio para ' + nome(estranho) + ', e o esperado era ' + nome(kHoje) + ' ou ' + nome(prox) + '. Vale conferir o mês do arquivo.' : '' };
+}
+
+/**
  * Primeira chamada do app: quem é, configuração, categorias e o painel do último mês lançado.
  * dados = { ano?, mes? } — sem mês, usa o último mês que tem fatura XP na ANO.
  */
@@ -1192,7 +1217,9 @@ function inicio_(dados, email) {
   var kHoje = chaveMes_(anoHoje, hoje.getMonth() + 1);
   for (var f = 0; f <= 3; f++) { var kx = somarMesChave_(kHoje, f); if (lista.indexOf(kx) < 0) lista.push(kx); }
   lista.sort(function (a, b) { return a - b; });
-  var ref = dados && dados.ano ? chaveMes_(Number(dados.ano), Number(dados.mes)) : ultimo;
+  var trabalho = dados && dados.ano ? null : mesDeTrabalho_(hoje);
+  var ref = trabalho ? trabalho.k : chaveMes_(Number(dados.ano), Number(dados.mes));
+  if (lista.indexOf(ref) < 0) { lista.push(ref); lista.sort(function (a, b) { return a - b; }); }
   var proximo = somarMesChave_(ultimo, 1);
   var t1 = Date.now();
   var painel = painelDaMemoria_(reg, cfg, deChave_(ref).ano, deChave_(ref).mes, 'essencial');
@@ -1200,6 +1227,7 @@ function inicio_(dados, email) {
   painel.repasseFeito = (cfg.repasses || {})[deChave_(ref).ano + '-' + (deChave_(ref).mes < 10 ? '0' : '') + deChave_(ref).mes] || null;
   painel.tempos = Object.assign({}, lido.tempos, { login: TEMPO_LOGIN, calcular: Date.now() - t1, calcMemoria: !!painel.calcMemoria, partes: painel.calcMemoria ? null : painel.temposCalc, total: Date.now() - t0 });
   return {
+    avisoMes: trabalho ? trabalho.aviso : '',
     fixosAuto: fixosAuto,
     usuario: { email: email, nome: nomeDoUsuario_(email), versao: VERSAO },
     config: cfg,
@@ -2322,6 +2350,8 @@ function ipcaGuardado_(anoIni) {
 function normEst_(s) { return norm_(s || '').replace(/\s+/g, ' '); }
 function chaveCompraParcelada_(x) {
   var p = lerParcela_(x.parcela); if (!p) return null;
+  // o Nubank muda a data a cada parcela: vale a loja, o total, o valor e o mês em que a compra começou
+  if (norm_(x.portador) === 'NUBANK' && x.k) return 'NU|' + normEst_(x.estab || x.estabelecimento) + '|' + p.total + '|' + Math.round(x.valor) + '|' + somarMesChave_(x.k, 1 - p.atual);
   return String(x.data || '') + '|' + normEst_(x.estab || x.estabelecimento) + '|' + p.total;
 }
 function mesTxt_(k) { var d = deChave_(k); return MESES_ABREV[d.mes - 1].toLowerCase() + '/' + String(d.ano).slice(2); }

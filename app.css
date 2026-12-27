@@ -1012,3 +1012,10 @@ body.rolou .tela > .topo .titulo b { font-size: 17px; }
 .rd-textos, .rd-falhou { display: flex; flex-direction: column; gap: 8px; }
 .rd-textos > b { color: var(--rd-g); }
 .rd-espaco { height: 170px; }
+
+.item-pronto{margin:-2px 0 8px}.item-pronto input{width:100%}
+
+.acoes-lanc{display:flex;gap:8px;margin-top:6px}.acoes-lanc .botao{margin:0}.acoes-lanc>.botao:first-child{flex:1}
+.acoes-lanc .bt-porque{flex:none;width:52px;padding-left:0;padding-right:0;font-weight:700}
+.porque{display:flex;flex-direction:column;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--linha,rgba(128,128,128,.25));font-size:13px}
+.porque b{margin-top:6px}.porque .l small{display:block;opacity:.7}.porque .aviso{margin:0}

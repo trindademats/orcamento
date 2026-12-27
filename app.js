@@ -41,7 +41,7 @@ function faltaRepasse(p) {
   if (s.xp === false) f.push('XP'); if (s.san === false) f.push('Santander'); if (s.deb === false) f.push('débitos');
   return f.length ? 'parcial · falta ' + (f.length > 1 ? f.slice(0, -1).join(', ') + ' e ' + f[f.length - 1] : f[0]) : '';
 }
-var VERSAO_SITE = '0.7.9';
+var VERSAO_SITE = '0.8.0';
 function mesAberto(p) { var s = p.situacao; return !!p.projecao || !!(s && !s.antigo && !s.xp); }   // em aberto: a fatura da XP do mês ainda não entrou
 function nomeMes(r) { return MESES[r.mes - 1] + ' ' + r.ano; }
 function mesCurto(r) { return MES3[r.mes - 1] + '/' + String(r.ano).slice(2); }
@@ -258,6 +258,7 @@ function carregarInicio(ref) {
     r.painel.tempos = Object.assign({}, r.painel.tempos, { tela: Date.now() - t0 });
     anotarTempos(r.painel, 'abrir');
     S.painel = r.painel; S.ref = r.painel.ref; S.ultimo = r.ultimoLancado; S.proximo = r.proximoAEnviar;
+    S.avisoMes = r.avisoMes ? { texto: r.avisoMes } : null;
     S.envioRef = r.painel.ref;   // Enviar e Manual abrem no mês do painel; quem troca de mês é você
     S.lanc = null; S.fixos = null;
     render();
@@ -358,6 +359,7 @@ function telaPainel() {
   }).join('') + '</div>';
   if (S.ocupado) return h + caixaCarga();
   if (S.visao === 'eventos') return h + caixaErro() + painelEventos();
+  if (S.avisoMes) h += '<div class="aviso">⚠ ' + esc(S.avisoMes.texto) + '</div>';
   h += situacaoArquivos(p) + caixaErro();
   var faixaRd = S.visao === 'familia' ? faixaRadarPainelMes(p.ref) : '';
   if ((S.visao === 'trindade' || S.visao === 'thuany') && !p.pessoais) return h + '<div class="carregando"><div class="roda"></div>carregando…</div>';
@@ -1341,11 +1343,37 @@ function itemLanc(i, noGrupo) {
       (i.original && i.original !== i.descricao ? '<div class="l"><span class="suave">Na fatura</span><span style="text-align:right;overflow-wrap:anywhere">' + esc(i.original) + '</span></div>' : '') +
       (i.subitens || []).map(function (s) { return '<div class="l"><span>' + esc(s.data ? String(s.data).slice(0, 5) + ' · ' : '') + esc(s.descricao) + '</span><span class="v">' + brl(s.valor) + '</span></div>'; }).join('') +
       (i.item ? '<div class="l"><span class="suave">Item</span><span>' + esc(i.item) + '</span></div>' : '') +
-      '<button class="botao sec peq" style="margin-top:6px" data-a="editarTudo">✎ Editar lançamento</button>' + '</div>';
+      '<div class="acoes-lanc"><button class="botao sec peq" data-a="editarTudo">✎ Editar lançamento</button>' +
+      '<button class="botao sec peq bt-porque" data-a="porque" data-v="' + esc(i.id) + '" aria-label="De onde veio esta categoria e outras compras" aria-expanded="' + !!(S.porque && S.porque[chavePorque(i)] && S.porque[chavePorque(i)].aberto) + '">?</button></div>' + blocoPorque(i) + '</div>';
   }
   return h + '</div>';
 }
 
+// "?" do lançamento: de onde veio a categoria e o que ajuda a lembrar da compra
+function chavePorque(i) { return (S.ref.ano * 100 + S.ref.mes) + '|' + i.id + '|' + i.valor + '|' + i.categoria + '|' + (i.item || ''); }
+function blocoPorque(i) {
+  var p = S.porque && S.porque[chavePorque(i)];
+  if (!p || !p.aberto) return '';
+  if (p.erro) return '<div class="porque"><span class="suave">' + esc(p.erro) + '</span></div>';
+  if (!p.d) return '<div class="porque"><div class="roda peq"></div></div>';
+  var d = p.d, linha = function (x, comNome) {
+    return '<div class="l"><span>' + esc(x.quando) + (comNome ? ' · ' + esc(x.nome) : '') + (x.item ? ' <span class="it">' + esc(x.item) + '</span>' : '') +
+      '<small>' + esc(x.categoria ? rotuloCat(x.categoria) : 'sem categoria') + '</small></span><span class="v">' + brl(x.valor) + '</span></div>';
+  };
+  return '<div class="porque">' + (d.pista ? '<div class="aviso">' + esc(d.pista) + '</div>' : '') +
+    '<b>De onde veio a categoria</b><span>' + esc(d.origem) + '</span>' +
+    '<b>Mesma loja em outros lançamentos</b>' + (d.loja.length ? d.loja.map(function (x) { return linha(x); }).join('') : '<span class="suave">Nenhum nos últimos três anos.</span>') +
+    (d.temDia ? '<b>Outras compras no mesmo dia</b>' + (d.dia.length ? d.dia.map(function (x) { return linha(x, true); }).join('') : '<span class="suave">Nenhuma.</span>') : '') + '</div>';
+}
+function abrirPorque(id) {
+  var i = S.lanc.itens.filter(function (x) { return x.id === id; })[0]; if (!i) return;
+  S.porque = S.porque || {};
+  var k = chavePorque(i), p = S.porque[k];
+  if (p && !p.erro) { p.aberto = !p.aberto; render(); return; }
+  p = S.porque[k] = { aberto: true }; render();
+  api('porque', { ano: S.ref.ano, mes: S.ref.mes, destino: i.destino, linha: i.linha }).then(function (d) { p.d = d; render(); },
+    function (e) { p.erro = (e && e.message) || 'Não deu para consultar agora.'; render(); });
+}
 function editarLanc(campo) {
   var i = S.lanc.itens.filter(function (x) { return x.id === S.lancAberto; })[0]; if (!i) return;
   var corpo = '';
@@ -1517,6 +1545,7 @@ function passosDe(p) {
   function api(acao, d) { if (d && d.linha) d.esperado = Object.assign({}, esp); return API(acao, d); }
   // valor e item primeiro (a linha ainda está no lugar); "só esta compra" separa a chave; depois nome; por fim quem/categoria/evento, que podem mover a linha
   if (m.valor) passos.push(function () { return api('mudarValor', { destino: i.destino, ano: ano, mes: mes, linha: i.linha, valor: numBR(e.valor) }).then(function () { if (esp.valor != null) esp.valor = numBR(e.valor); }); });
+  if (m.cat && i.chaveDet) passos.push(function () { return api('salvarItem', { chaveDet: i.chaveDet, origem: 'escolha' }); });
   if (m.item) passos.push(function () { return api('salvarItem', { chaveDet: i.chaveDet, item: e.item.trim() }); });
   if (i.destino === 'XP' && e.alcance === 'uma' && (m.nome || m.pes || (m.cat && !xpPess)))
     passos.push(function () { return api('separarCompraXP', { ano: ano, linha: i.linha }).then(function (r) { chave = r.chave; if (r.estab) esp.desc = r.estab; }); });
@@ -2056,6 +2085,7 @@ function mudouItem(i) {
   if (!i || !i.chave) return;
   S.revSujo = S.revSujo || {};
   var d = { pessoa: i.pessoa, categoria: i.categoria, nome: i.nome, decisao: i.decisao, lembrar: i.lembrar };
+  if (i.item !== undefined) d.item = i.item;
   if (i.parcelaDecidida) d.parcelaDecidida = i.parcelaDecidida;
   if (i.eventoManual) { d.evento = i.evento; d.eventoManual = true; }   // o evento só é salvo quando você mexe na caixa do evento
   if (i.macroManual) { d.macro = i.macro; d.macroManual = true; }
@@ -2266,6 +2296,7 @@ function telaRevisao() {
         (ap ? '<div class="tag-alerta' + (grave ? ' grave' : '') + '">' + esc(ap.texto) + '</div>' : '') +
         (i.estorno ? '<div class="tag-alerta estorno">Estorno' + (i.estornoDe ? ' de ' + esc(nomeBonito(i.estornoDe.nome)) + ' (' + esc(i.estornoDe.mes) + ', ' + brl(i.estornoDe.valor) + ')' : '') + ': entra negativo e abate o gasto da categoria</div>' +
           '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>' : '') +
+        campoItem('xp', k, i) +
         '<div class="chips peq"><button class="chip ' + (i.decisao === 'lancar' ? 'ativo' : '') + '" data-a="decisao" data-v="xp:' + k + ':lancar">' + (i.estorno ? 'Lançar o estorno' : grave ? 'Lançar mesmo assim' : 'Lançar') + '</button>' +
         '<button class="chip ' + (i.decisao === 'remover' ? 'ativo' : '') + '" data-a="decisao" data-v="xp:' + k + ':remover">Não lançar</button></div></div>';
     }).join('') + '</div>';
@@ -2276,11 +2307,11 @@ function telaRevisao() {
       return '<div class="rev-item' + (xpPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('XP') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.estabelecimento) + '</b><div class="info">' + esc(String(i.data).slice(0, 5)) +
         (i.grupo ? ' · ' + i.grupo.itens.length + ' compras agrupadas' : '') + (i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (i.sugestaoDe ? ' · ' + esc(i.sugestaoDe) : '') + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
         '<div class="duas"><input data-c="revXP" data-v="' + k + ':nome" value="' + esc(i.nome) + '" placeholder="' + esc(i.estabelecimento) + '" aria-label="Nome amigável (vazio = nome da fatura)">' +
-        '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div>' + caixasEvento('xp', k, i) + '</div>';
+        '<select data-c="revXP" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select></div>' + campoItem('xp', k, i) + caixasEvento('xp', k, i) + '</div>';
     }).join('') + '</div>';
     h += '<div class="card" style="gap:0">' + '<button class="item clicavel" style="background:none;border:0;width:100%;text-align:left;padding:0" data-a="mostrarProntos"><div class="meio"><b>' + (r.mostrarProntos ? '▾ ' : '▸ ') + prontos.length + ' itens da XP já conhecidos</b><small>nome e categoria vêm do dicionário (Val_Unicos)</small></div><span class="valor">' + brl(soma(prontos)) + '</span></button>' +
       (r.mostrarProntos ? prontos.map(function (i) { return '<div class="item">' + selo('XP') + '<div class="meio"><b>' + esc(i.nome || i.estabelecimento) + '</b><small>' + esc(String(i.data).slice(0, 5)) + ' · ' + esc(rotuloCat(i.categoria)) + (i.parcela !== '-' ? ' · ' + esc(i.parcela) : '') + (i.grupo ? ' · ' + i.grupo.itens.length + ' compras' : '') + tagEvento(i) + '</small></div><span class="valor">' + brl(i.valor) + '</span>' +
-        (((S.config && S.config.eventos) || []).length ? '<button class="chip peq-chip" data-a="eventoRev" data-v="xp:' + xp.itens.indexOf(i) + '">Evento</button>' : '') + '</div>'; }).join('') : '') + '</div>';
+        (((S.config && S.config.eventos) || []).length ? '<button class="chip peq-chip" data-a="eventoRev" data-v="xp:' + xp.itens.indexOf(i) + '">Evento</button>' : '') + '</div>' + (i.grupo ? '' : '<div class="item-pronto">' + campoItem('xp', xp.itens.indexOf(i), i) + '</div>'); }).join('') : '') + '</div>';
   }
 
   // Thuany
@@ -2388,6 +2419,7 @@ function revThuany(i, k) {
     alertaParcela(i, k) +
     '<input class="nome-amigavel" data-c="revThNome" data-v="' + k + '" value="' + esc(i.nome || '') + '" placeholder="Nome amigável (vazio = como veio na fatura)" aria-label="Nome amigável">' +
     (i.nomeSugerido && i.nome ? '<div class="info">nome amigável lembrado de outra fatura</div>' : '') +
+    campoItem('th', k, i) +
     '<div class="chips peq rolar">' + ['Família', 'Thuany', 'Mãe Thuany', 'Trindade'].map(function (p) { return '<button class="chip ' + (i.pessoa === p ? 'ativo' : '') + '" data-a="revPessoa" data-v="' + k + ':' + p + '">' + p + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Família') h += '<select data-c="revTh" data-v="' + k + ':categoria" aria-label="Categoria">' + opcoesCategorias(i.categoria, 'Escolher categoria') + '</select>';
   else if (i.pessoa === 'Trindade') h += '<div class="info">Só do Trindade, pago pela Thuany: o Trindade devolve o valor inteiro (desconta do repasse). Aparece no pessoal do Trindade.</div>';
@@ -2402,6 +2434,7 @@ function revNu(i, k) {
   var info = esc(String(i.data || '').slice(0, 5)) + (i.parcela && i.parcela !== '-' ? ' · parcela ' + esc(i.parcela) : '') + (orig ? ' · ' + esc(orig) : '');
   var h = '<div class="rev-item' + (nuPendente(i) ? ' pendente' : '') + '"><div class="lin1">' + selo('NU') + '<div class="meio" style="flex:1;min-width:0"><b>' + esc(i.descricao) + '</b><div class="info">' + info + '</div></div><span class="valor">' + brl(i.valor) + '</span></div>' +
     '<input class="nome-amigavel" data-c="revNuNome" data-v="' + k + '" value="' + esc(i.nome || '') + '" placeholder="Nome amigável (vazio = como veio na fatura)" aria-label="Nome amigável">' +
+    campoItem('nu', k, i) +
     '<div class="chips peq">' + [['Trindade', 'Trindade'], ['Família', 'Família'], ['Thuany', 'Thuany']].map(function (p) { return '<button class="chip ' + (i.pessoa === p[0] ? 'ativo' : '') + '" data-a="revNuPessoa" data-v="' + k + ':' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>';
   if (i.pessoa === 'Trindade') {
     h += '<select data-c="revNu" data-v="' + k + ':categoria" aria-label="Categoria pessoal">' + opcoesPessoais(i.categoria, 'Escolher categoria') + '</select>';
@@ -2472,26 +2505,35 @@ function salvarRedefinir() {
 }
 function nucleo(desc) { return String(desc).replace(/^Pix\s*·\s*/i, '').replace(/\s*\(débito\)\s*$/i, '').trim(); }
 
+/** De onde veio a categoria que vai ser gravada (aparece no "?" do lançamento). */
+function origemCategoria(i) {
+  if (!i.categoria) return '';
+  if ((i.categoria || '') !== (i.sugestaoCat || '')) return 'escolha';
+  return i.sugestaoDe || (i.conhecido ? 'dicionario' : 'escolha');
+}
+function campoItem(lista, k, i) {
+  return i.grupo ? '' : '<input class="nome-amigavel" data-c="revItem" data-v="' + lista + ':' + k + '" value="' + esc(i.item || '') + '" placeholder="Item: o que foi comprado (opcional)" aria-label="Item">';
+}
 function lancarRev(soConcluir) {
   var r = S.rev, dados = { ano: r.ano, mes: r.mes, xp: [], thuany: [], lembrar: [] }, pend = pendenciasRev();
   if (!soConcluir && r.xp && r.xp.faturaRepetida && !r.okRepetida) { toast('A fatura XP parece já lançada em ' + r.xp.faturaRepetida.mes + '. Confira o aviso vermelho no topo.'); window.scrollTo(0, 0); return; }
   if (!soConcluir) {
     if (r.xp) r.xp.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || xpPendente(i)) return;
-      dados.xp.push({ chave: i.chave, data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, forcar: !!i.duplicado,
+      dados.xp.push({ chave: i.chave, data: i.data, estabelecimento: i.estabelecimento, valor: i.valor, parcela: i.parcela, nome: String(i.nome || '').trim() || i.estabelecimento, categoria: i.categoria, grupo: i.grupo, item: i.grupo ? '' : String(i.item || '').trim(), origemCat: origemCategoria(i), forcar: !!i.duplicado,
         evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
     });
     if (r.thuany) r.thuany.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || thPendente(i)) return;
       var nomeAm = String(i.nome || '').trim();
       if (nomeAm && nomeAm !== i.descricao && !i.grupo) (dados.nomesThuany = dados.nomesThuany || []).push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', nome: nomeAm });
-      dados.thuany.push({ chave: i.chave, descricao: i.descricao, nome: nomeAm, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
+      dados.thuany.push({ item: i.grupo ? '' : String(i.item || '').trim(), origemCat: i.pessoa === 'Família' ? origemCategoria(i) : '', chave: i.chave, descricao: i.descricao, nome: nomeAm, pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', valor: i.valor, parcela: i.parcela,
         origem: i.origem, data: i.data, original: i.original, grupo: i.grupo, forcar: !!i.duplicado, evento: i.evento || '', macro: i.evento ? i.macro || '' : '' });
       if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Família' ? i.categoria : '', origem: i.origem === 'DEB' ? 'DEB' : 'SAN' });
     });
     if (r.nu) { dados.nu = []; r.nu.itens.forEach(function (i) {
       if (i.decisao !== 'lancar' || nuPendente(i)) return;
-      dados.nu.push({ chave: i.chave, data: i.data, descricao: i.descricao, nome: String(i.nome || '').trim(), original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
+      dados.nu.push({ item: String(i.item || '').trim(), origemCat: i.pessoa === 'Thuany' ? '' : origemCategoria(i), chave: i.chave, data: i.data, descricao: i.descricao, nome: String(i.nome || '').trim(), original: i.original, valor: i.valor, parcela: i.parcela, pessoa: i.pessoa,
         categoria: i.pessoa === 'Thuany' ? '' : i.categoria, evento: i.evento || '', macro: i.evento ? i.macro || '' : '', forcar: !!i.duplicado });
       if (i.lembrar) dados.lembrar.push({ padrao: '*' + nucleo(i.descricao).toUpperCase() + '*', pessoa: i.pessoa, categoria: i.pessoa === 'Thuany' ? '' : i.categoria || '', origem: 'NU', nome: String(i.nome || '').trim(), soNome: String(i.nome || '').trim() ? true : undefined });
     }); }
@@ -3232,6 +3274,7 @@ var ACOES = {
   mostrarPrevistas: function () { S.rev.mostrarPrevistas = !S.rev.mostrarPrevistas; render(); },
   mostrarProntos: function () { S.rev.mostrarProntos = !S.rev.mostrarProntos; render(); },
   mostrarNuProntos: function () { S.rev.mostrarNuProntos = !S.rev.mostrarNuProntos; render(); },
+  porque: function (el) { abrirPorque(el.getAttribute('data-v')); },
   revNuPessoa: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; if (i.pessoa !== p[1]) { i.pessoa = p[1]; i.categoria = ''; i.mexido = true; } mudouItem(i); render(); },
   revPessoa: function (el) { var p = el.getAttribute('data-v').split(':'); var i = S.rev.thuany.itens[+p[0]]; i.pessoa = p[1]; mudouItem(i); render(); },
   lancarRev: function () { lancarRev(false); },   // (o clique passaria o botão como 1º argumento e viraria "só concluir")
@@ -3574,6 +3617,7 @@ var MUDANCAS = {
   revXP: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.xp.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); if (p[1] === 'categoria') render(); },
   revThNome: function (el) { var i = S.rev.thuany.itens[+el.getAttribute('data-v')]; i.nome = el.value.trim(); i.nomeSugerido = false; mudouItem(i); },
   revTh: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.thuany.itens[+p[0]]; i[p[1]] = el.value; mudouItem(i); render(); },
+  revItem: function (el) { var p = el.getAttribute('data-v').split(':'), r = S.rev, i = (p[0] === 'xp' ? r.xp : p[0] === 'th' ? r.thuany : r.nu).itens[+p[1]]; i.item = el.value.trim(); mudouItem(i); },
   revNu: function (el) { var p = el.getAttribute('data-v').split(':'), i = S.rev.nu.itens[+p[0]]; i[p[1]] = el.value; i.mexido = true; if (p[1] === 'evento') i.eventoManual = true; mudouItem(i); render(); },
   revEv: function (el) {
     var p = el.getAttribute('data-v').split(':'), lista = { xp: S.rev.xp, th: S.rev.thuany, nu: S.rev.nu }[p[0]].itens, i = lista[+p[1]];

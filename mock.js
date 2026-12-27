@@ -94,7 +94,7 @@
   window.MockAPI = function (acao, d) {
     if (acao === 'inicio') {
       var ms = mesesDisp(), ult = ms[ms.length - 1], ref = d.ano ? { ano: d.ano, mes: d.mes } : ult;
-      return demora({ usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.7.9' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
+      return demora({ avisoMes: /aviso/.test(location.search) ? 'Há envio para março/2027, e o esperado era dezembro/2026 ou janeiro/2027. Vale conferir o mês do arquivo.' : '', usuario: { email: 'demo@exemplo.com', nome: 'Demonstração', versao: /servidorVelho/.test(location.search) ? '0.6.3' : '0.8.0' }, config: Object.assign({ categoriasFamilia: CATS.slice(0, 24) }, cfg),
         categorias: CATS, meses: ms, ultimoLancado: ult, proximoAEnviar: somarMeses_(ult.ano, ult.mes, 1), painel: painel(ref.ano, ref.mes, 'essencial') }, 500);
     }
     if (acao === 'painel') return demora(painel(d.ano, d.mes, d.etapa), d.etapa === 'completo' ? 900 : 350);
@@ -235,7 +235,11 @@
       else if (d.evento) eventosTrilha[ch] = { evento: d.evento, macro: d.macro || '' }; else delete eventosTrilha[ch];
       return demora({ ok: true }, 300);
     }
-    if (acao === 'salvarItem') { window.MOCK_ITENS = window.MOCK_ITENS || {}; MOCK_ITENS[d.chaveDet] = d.item; return demora({ ok: true }, 300); }
+    if (acao === 'porque') return demora({ origem: 'Veio do dicionário (Val_Unicos), que já tinha esta loja com essa categoria.', temDia: true,
+      loja: [{ quando: '10/05/2025', nome: 'ILHA SHOPPING', valor: 11, categoria: 'LAZER', item: '' }, { quando: '04/02/2025', nome: 'ILHA SHOPPING', valor: 10.5, categoria: 'LAZER', item: 'Estacionamento' }],
+      dia: [{ quando: '01/12/2026', nome: 'SHOP ILHA PLAZA', valor: 31, categoria: 'LAZER', item: '' }],
+      pista: 'Valor bem acima do comum nesta loja: antes ficou entre R$ 10,50 e R$ 32,80.' }, 500);
+    if (acao === 'salvarItem') { window.MOCK_ITENS = window.MOCK_ITENS || {}; if (d.item != null) MOCK_ITENS[d.chaveDet] = d.item; return demora({ ok: true }, 300); }
     if (acao === 'editarLoja') return demora({ ok: true, linhas: 3 }, 500);
     if (acao === 'foraDoRadar') {   // demonstração: duas linhas fora do radar inventadas, mais o que a conta achar
       var rg = regMock().reg;
